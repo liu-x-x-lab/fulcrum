@@ -44,6 +44,7 @@ EXISTING_PLUGIN_CODES = {
 # 新插件会按计划逐个加入，因此目录集合只要求它们是允许出现的代码，不在基础提交里
 # 强迫 15 个插件一次性全部存在。最终完整性由交付阶段的迁移验证脚本负责。
 NEW_PLUGIN_CODES = {
+    "annual_report",
     "image_source_search",
     "moviepilot",
     "codex_quota_allocator",
