@@ -153,7 +153,8 @@ def test_provider_preset_tests_and_manual_model_editor(provider_page_context, br
 
         page.get_by_role("button", name="测试目录连接").click()
         expect(page.locator("#provider-connection-result")).to_contain_text("返回 1 个有效模型")
-        page.get_by_role("button", name="同步目录", exact=False).click()
+        with page.expect_navigation(wait_until="domcontentloaded"):
+            page.get_by_role("button", name="同步目录", exact=False).click()
         expect(page.locator("#ai-provider-model-list")).to_contain_text("remote-model")
 
         add = page.get_by_role("button", name="手动添加")
