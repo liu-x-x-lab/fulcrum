@@ -1,5 +1,6 @@
-"""模型选择器的键盘选择、手填保存和供应商页面窄屏布局。"""
+"""模型选择器的键盘选择、手填保存和供应商目录的浏览交互。"""
 
+import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -69,13 +70,50 @@ def test_picker_keyboard_manual_alias_save_and_responsive_pages(vision_page, bro
         with ids["factory"]() as db:
             setting = db.scalar(select(TenantAiSetting))
             assert setting.provider_id == ids["vision"] and setting.model == "unlisted-alias"
-        for path in ("/tenant/ai", "/tenant/ai-providers", f"/tenant/ai-providers/{ids['vision']}"):
+            provider = db.get(AiProvider, ids["vision"])
+            provider.models_json = json.dumps([f"catalog-{index:02d}" for index in range(18)] + ["model-" + "x" * 94])
+            db.commit()
+
+        page.goto("http://fulcrum.test/tenant/ai-providers")
+        rail = page.locator(".ai-provider-rail")
+        vision_link = rail.get_by_role("link", name="A long provider", exact=False)
+        vision_link.press("Enter")
+        expect(vision_link).to_have_attribute("aria-current", "true")
+        catalog = page.locator("[data-provider-catalog]")
+        search = catalog.get_by_role("searchbox", name="搜索模型")
+        search.fill("CATALOG-17")
+        expect(catalog.get_by_role("listitem")).to_have_text(["catalog-17 接口"])
+        expect(catalog.get_by_role("status")).to_have_text("匹配 1 / 21")
+        search.fill("absent-model")
+        expect(catalog.get_by_text("未找到匹配的模型。")).to_be_visible()
+        search.fill("")
+        expect(catalog.get_by_role("listitem")).to_have_count(21)
+        expect(catalog.get_by_role("status")).to_have_text("21 个模型")
+        delete = page.get_by_role("button", name="删除供应商")
+        delete.click()
+        dialog = page.get_by_role("dialog")
+        expect(dialog).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(dialog).to_be_hidden()
+        expect(delete).to_be_focused()
+
+        selected_path = f"/tenant/ai-providers?provider_id={ids['vision']}"
+        for path in ("/tenant/ai", selected_path, f"/tenant/ai-providers/{ids['vision']}"):
             page.goto("http://fulcrum.test" + path)
-            if path == "/tenant/ai-providers":
-                page.locator("details.ai-provider-models summary").click()
             for width, height in ((1440, 900), (1024, 768), (390, 844)):
                 page.set_viewport_size({"width": width, "height": height})
                 assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), (path, width)
+
+        page.goto("http://fulcrum.test" + selected_path)
+        expect(rail).to_be_hidden()
+        provider_picker = page.locator(".ai-provider-picker")
+        provider_picker.locator(".ui-select-trigger").press("Enter")
+        provider_picker.get_by_role("option", name="chat", exact=True).click()
+        provider_picker.get_by_role("button", name="查看", exact=True).press("Enter")
+        expect(page.locator("#ai-provider-title")).to_have_text("chat")
+        expect(page.get_by_text("暂无模型。", exact=False)).to_be_visible()
+        heading = page.locator(".ai-provider-heading")
+        assert heading.locator("h2").bounding_box()["x"] > heading.locator(".ai-provider-symbol").bounding_box()["x"]
         assert not errors
     finally:
         context.close()

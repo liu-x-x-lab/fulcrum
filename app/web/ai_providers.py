@@ -16,17 +16,39 @@ from app.web.shared.presentation import render
 router = APIRouter(prefix="/tenant/ai-providers", tags=["tenant-ai-providers"])
 
 
-def _redirect(message: str, *, error: bool = False):
-    return RedirectResponse(f"/tenant/ai-providers?notice={quote(message)}&tone={'danger' if error else 'success'}", status_code=303)
+def _redirect(message: str, *, provider_id: int | None = None, error: bool = False):
+    selection = f"&provider_id={provider_id}" if provider_id is not None else ""
+    return RedirectResponse(
+        f"/tenant/ai-providers?notice={quote(message)}&tone={'danger' if error else 'success'}{selection}",
+        status_code=303,
+    )
 
 
 def _page(request, db, *, form=None, notice="", error=False):
     providers = ai_providers.list_providers(db)
-    rows = [{"id": item.id, "name": item.name, "api_base": item.api_base, "enabled": item.enabled,
-             "key_configured": bool(item.api_key_encrypted), "models": ai_providers.available_models(item)} for item in providers]
-    return render(request, "tenant_ai_providers.html", page_title="AI 供应商", providers=rows, form=form,
-                  can_manage=has_tenant_role(require_user(request), "tenant_admin"),
-                  notice=notice or request.query_params.get("notice", ""), notice_tone="danger" if error else request.query_params.get("tone", ""))
+    selected_id = str(form["id"]) if form is not None else request.query_params.get("provider_id")
+    selected = next((item for item in providers if str(item.id) == selected_id), None)
+    if form is None and selected is None and providers:
+        selected = providers[0]
+
+    rows = []
+    detail = None
+    for item in providers:
+        models = ai_providers.available_models(item)
+        row = {"id": item.id, "name": item.name, "enabled": item.enabled, "model_count": len(models)}
+        rows.append(row)
+        if item is selected:
+            detail = {**row, "api_base": item.api_base, "key_configured": bool(item.api_key_encrypted), "models": models}
+            if form is None:
+                detail["fetched_models"] = set(ai_providers.stored_models(item.models_json))
+                detail["manual_models"] = set(ai_providers.stored_models(item.manual_models_json))
+
+    return render(
+        request, "tenant_ai_providers.html", page_title="AI 供应商", providers=rows, provider=detail, form=form,
+        can_manage=has_tenant_role(require_user(request), "tenant_admin"),
+        notice=notice or request.query_params.get("notice", ""),
+        notice_tone="danger" if error else request.query_params.get("tone", ""),
+    )
 
 
 @router.get("")
@@ -52,8 +74,7 @@ def edit_provider_page(provider_id: int, request: Request):
         except ValueError as exc:
             return _redirect(str(exc), error=True)
         return _page(request, db, form={"id": provider.id, "name": provider.name, "api_base": provider.api_base,
-            "enabled": provider.enabled, "manual_models": "\n".join(ai_providers.stored_models(provider.manual_models_json)),
-            "key_configured": bool(provider.api_key_encrypted)})
+            "enabled": provider.enabled, "manual_models": "\n".join(ai_providers.stored_models(provider.manual_models_json))})
 
 
 @router.post("/save")
@@ -65,14 +86,16 @@ def save_provider_action(request: Request, provider_id: str = Form(""), name: st
         require_tenant_csrf(db, request, csrf_token)
         require_tenant_mutation_allowed(principal)
         try:
-            ai_providers.save_provider(db, provider_id=int(provider_id) if provider_id else None, name=name,
+            provider = ai_providers.save_provider(db, provider_id=int(provider_id) if provider_id else None, name=name,
                 api_base=api_base, api_key=api_key, enabled=enabled == "on", manual_models=manual_models, clear_key=clear_key == "on")
+            saved_id = provider.id
             db.commit()
         except (ValueError, IntegrityError) as exc:
             db.rollback()
             return _page(request, db, form={"id": provider_id, "name": name, "api_base": api_base, "enabled": enabled == "on",
-                "manual_models": manual_models}, notice=str(exc) if isinstance(exc, ValueError) else "供应商名称已存在，请刷新后重试", error=True)
-    return _redirect("AI 供应商已保存")
+                "manual_models": manual_models, "clear_key": clear_key == "on"},
+                notice=str(exc) if isinstance(exc, ValueError) else "供应商名称已存在，请刷新后重试", error=True)
+    return _redirect("AI 供应商已保存", provider_id=saved_id)
 
 
 @router.post("/{provider_id}/refresh")
@@ -93,8 +116,8 @@ def refresh_provider_models(provider_id: int, request: Request, csrf_token: str 
             ai_providers.save_models(db, provider_id, revision, models)
             db.commit()
     except ValueError as exc:
-        return _redirect(str(exc), error=True)
-    return _redirect(f"已读取 {len(models)} 个模型；目录可见不代表支持识图或绘图")
+        return _redirect(str(exc), provider_id=provider_id, error=True)
+    return _redirect(f"已读取 {len(models)} 个模型；目录可见不代表支持识图或绘图", provider_id=provider_id)
 
 
 @router.post("/{provider_id}/delete")
@@ -108,5 +131,5 @@ def delete_provider_action(provider_id: int, request: Request, csrf_token: str =
             db.commit()
         except ValueError as exc:
             db.rollback()
-            return _redirect(str(exc), error=True)
+            return _redirect(str(exc), provider_id=provider_id, error=True)
     return _redirect("AI 供应商已删除")

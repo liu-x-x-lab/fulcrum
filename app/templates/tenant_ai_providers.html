@@ -1,43 +1,149 @@
 {% extends 'base.html' %}
 {% block hero_actions %}
-{% if can_manage and form is none %}<a class="btn" href="/tenant/ai-providers/new">新增供应商</a>{% endif %}
-<a class="btn btn-secondary" href="/tenant/ai">AI 助手</a>
+{% if can_manage and providers and form is none %}
+<a class="btn" href="/tenant/ai-providers/new"><span class="i i-plus" aria-hidden="true"></span>新增供应商</a>
+{% endif %}
 {% endblock %}
+
 {% block content %}
-{% if form is not none %}
-<section class="work-surface">
-  <div class="section-head"><h2>{{ '编辑供应商' if form.id else '新增供应商' }}</h2></div>
-  <form method="post" action="/tenant/ai-providers/save" class="form-grid">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-    <input type="hidden" name="provider_id" value="{{ form.id }}" />
-    <label><span>名称</span><input name="name" value="{{ form.name }}" maxlength="100" required /></label>
-    <label><span>接口地址</span><input name="api_base" value="{{ form.api_base }}" placeholder="https://api.example.com/v1" maxlength="255" required /></label>
-    <label class="full-row"><span>API 密钥</span><input name="api_key" type="password" autocomplete="new-password" placeholder="{{ '已配置，留空保持' if form.key_configured else '输入此供应商的密钥' }}" /></label>
-    <p class="full-row muted-text">使用 OpenAI 兼容接口；更换地址必须重新填写密钥。停用会影响引用此供应商的所有能力和群。</p>
-    <label class="checkbox-field"><input type="checkbox" name="enabled"{% if form.enabled %} checked{% endif %} /><span>启用供应商</span></label>
-    {% if form.id %}<label class="checkbox-field"><input type="checkbox" name="clear_key" /><span>清除密钥（需同时停用）</span></label>{% endif %}
-    <label class="full-row"><span>手动模型（每行一个，可选）</span><textarea name="manual_models" rows="5" maxlength="50000" placeholder="供应商提供的模型 ID 或别名">{{ form.manual_models }}</textarea></label>
-    <div class="full-row form-actions-inline"><button class="btn" type="submit">保存</button><a class="btn btn-secondary" href="/tenant/ai-providers">取消</a></div>
+{% set selected_url = '/tenant/ai-providers?provider_id=' ~ provider.id if provider else '/tenant/ai-providers' %}
+{% if providers or form is not none %}
+<div class="ai-provider-workbench{% if not providers %} ai-provider-workbench-single{% endif %}">
+  {% if providers %}
+  <nav class="work-surface ai-provider-rail" aria-labelledby="ai-provider-list-title">
+    <div class="section-head"><h2 id="ai-provider-list-title">供应商列表</h2><span class="section-meta">{{ providers|length }} 家</span></div>
+    <ul class="record-list">
+    {% for item in providers %}
+      <li>
+        <a class="ai-provider-link" href="/tenant/ai-providers?provider_id={{ item.id }}" {% if provider and item.id == provider.id %}aria-current="true"{% endif %}>
+          <span class="ai-provider-symbol" aria-hidden="true">{{ item.name[:1]|upper }}</span>
+          <span class="record-primary">
+            <strong>{{ item.name }}</strong>
+            <span>{{ item.model_count }} 个模型{% if not item.enabled %} · 已停用{% endif %}</span>
+          </span>
+          <span class="i i-chevron-right" aria-hidden="true"></span>
+        </a>
+      </li>
+    {% endfor %}
+    </ul>
+  </nav>
+  <form method="get" action="/tenant/ai-providers" class="ai-provider-picker form-grid">
+    <label><span>供应商</span><select name="provider_id" required>
+      {% if not provider %}<option value="" selected disabled>选择供应商</option>{% endif %}
+      {% for item in providers %}
+      <option value="{{ item.id }}"{% if provider and item.id == provider.id %} selected{% endif %}>{{ item.name }}</option>
+      {% endfor %}
+    </select></label>
+    <button class="btn btn-secondary" type="submit">查看</button>
   </form>
-</section>
-{% else %}
-<section class="work-surface">
-  <div class="section-head"><h2>供应商连接</h2></div>
-  <div class="record-list">
-  {% for provider in providers %}
-    <article class="record-row ai-provider-row">
-      <div class="record-primary"><strong>{{ provider.name }}</strong><span>{{ provider.api_base }}</span><span>{{ '已启用' if provider.enabled else '已停用' }} · {{ '密钥已配置' if provider.key_configured else '未配置密钥' }} · {{ provider.models|length }} 个模型</span></div>
-      {% if can_manage %}
-      <div class="form-actions-inline">
-        <a class="btn btn-secondary" href="/tenant/ai-providers/{{ provider.id }}">编辑</a>
-        <form method="post" action="/tenant/ai-providers/{{ provider.id }}/refresh"><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><button class="btn btn-secondary" type="submit"{% if not provider.enabled or not provider.key_configured %} disabled{% endif %}>刷新模型</button></form>
-        <form method="post" action="/tenant/ai-providers/{{ provider.id }}/delete"><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><button class="btn btn-secondary" type="submit" data-confirm-mode="confirm" data-confirm-tone="danger" data-confirm-title="删除供应商" data-confirm-message="删除连接和保存的密钥；正在使用的供应商不能删除。">删除</button></form>
+  {% endif %}
+
+  {% if form is not none %}
+  <section class="work-surface ai-provider-panel" aria-labelledby="ai-provider-form-title">
+    <div class="section-head"><h2 id="ai-provider-form-title">{{ '编辑供应商' if form.id else '新增供应商' }}</h2></div>
+    <form method="post" action="/tenant/ai-providers/save" class="form-grid">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <input type="hidden" name="provider_id" value="{{ form.id }}" />
+      <label><span>名称</span><input name="name" value="{{ form.name }}" maxlength="100" required /></label>
+      <label><span>接口地址</span><input name="api_base" value="{{ form.api_base }}" placeholder="https://api.example.com/v1" aria-describedby="ai-provider-endpoint-hint" maxlength="255" required /></label>
+      <p id="ai-provider-endpoint-hint" class="full-row muted-text ai-provider-hint">填写 OpenAI 兼容 API 的根地址。启用新地址时需重新填写密钥。</p>
+      <label class="full-row"><span>API 密钥</span><input name="api_key" type="password" autocomplete="new-password" placeholder="{{ '已配置，留空保持' if provider and provider.key_configured else '输入此供应商的密钥' }}" /></label>
+      <label class="gf-row ai-provider-switch">
+        <span class="gf-row-copy"><strong>启用供应商</strong>{% if form.id %}<small>停用会影响引用此供应商的能力和群</small>{% endif %}</span>
+        <span class="ui-switch"><input type="checkbox" name="enabled" role="switch"{% if form.enabled %} checked{% endif %} /><span class="ui-switch-track"></span></span>
+      </label>
+      {% if form.id %}<label class="checkbox-field"><input type="checkbox" name="clear_key"{% if form.clear_key %} checked{% endif %} /><span>清除密钥（需同时停用）</span></label>{% endif %}
+      <h3 class="full-row ai-provider-form-section">手动模型</h3>
+      <label class="full-row"><span>模型 ID 或别名（每行一个）</span><textarea id="provider-manual-models" name="manual_models" rows="5" maxlength="50000" spellcheck="false">{{ form.manual_models }}</textarea></label>
+      <div class="full-row form-actions-inline"><button class="btn" type="submit">保存</button><a class="btn btn-secondary" href="{{ selected_url }}">取消</a></div>
+    </form>
+  </section>
+  {% else %}
+  <section class="work-surface ai-provider-panel" aria-labelledby="ai-provider-title">
+    <header class="section-head ai-provider-heading">
+      <span class="ai-provider-symbol" aria-hidden="true">{{ provider.name[:1]|upper }}</span>
+      <h2 id="ai-provider-title">{{ provider.name }}</h2>
+      <span class="chip {{ 'chip-success' if provider.enabled else 'chip-muted' }}">{{ '已启用' if provider.enabled else '已停用' }}</span>
+    </header>
+
+    <section class="subsection ai-provider-section" aria-labelledby="ai-provider-connection">
+      <div class="section-head">
+        <h3 id="ai-provider-connection">连接设置</h3>
+        {% if can_manage %}<a class="btn btn-secondary" href="/tenant/ai-providers/{{ provider.id }}"><span class="i i-edit" aria-hidden="true"></span>编辑连接</a>{% endif %}
       </div>
+      <dl class="ai-provider-connection">
+        <div><dt>接口地址</dt><dd><code>{{ provider.api_base }}</code></dd></div>
+        <div><dt>API 密钥</dt><dd>{{ '已配置' if provider.key_configured else '未配置' }}</dd></div>
+      </dl>
+    </section>
+
+    <section class="subsection ai-provider-section" aria-labelledby="ai-provider-models" data-provider-catalog>
+      <div class="section-head">
+        <div class="ai-provider-model-heading">
+          <h3 id="ai-provider-models">模型目录</h3>
+          <span class="section-meta" role="status" data-provider-model-count>{{ provider.model_count }} 个模型</span>
+        </div>
+        {% if can_manage %}
+        <div class="form-actions-inline">
+          <a class="btn btn-secondary" href="/tenant/ai-providers/{{ provider.id }}#provider-manual-models">手动添加</a>
+          <form method="post" action="/tenant/ai-providers/{{ provider.id }}/refresh">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+            <button class="btn btn-secondary" type="submit"{% if not provider.enabled or not provider.key_configured %} disabled aria-describedby="ai-provider-refresh-hint"{% endif %}><span class="i i-refresh" aria-hidden="true"></span>刷新模型</button>
+          </form>
+        </div>
+        {% endif %}
+      </div>
+      {% if can_manage and (not provider.enabled or not provider.key_configured) %}
+      <p id="ai-provider-refresh-hint" class="muted-text">启用供应商并保存密钥后可刷新模型。</p>
       {% endif %}
-      {% if provider.models %}<details class="full-row ai-provider-models"><summary>模型列表</summary><p class="muted-text">{{ provider.models|join('、') }}</p></details>{% endif %}
-    </article>
-  {% else %}<p class="muted-text">尚未配置供应商。添加连接后，可刷新模型列表或手动填写模型。</p>{% endfor %}
-  </div>
+      {% if provider.models %}
+        {% if provider.model_count > 8 %}
+        <div class="ai-provider-search form-grid" data-provider-search hidden>
+          <label><span>搜索模型</span><input type="search" placeholder="输入模型 ID" aria-controls="ai-provider-model-list" /></label>
+        </div>
+        {% endif %}
+        <ul class="ai-provider-model-list record-list" id="ai-provider-model-list" aria-labelledby="ai-provider-models"{% if provider.model_count > 8 %} tabindex="0"{% endif %}>
+          {% for model in provider.models %}
+          <li>
+            <code>{{ model }}</code>
+            <span class="section-meta">
+              {%- if model in provider.manual_models %}手动{% if model in provider.fetched_models %} · 接口{% endif %}
+              {%- else %}接口{% endif -%}
+            </span>
+          </li>
+          {% endfor %}
+        </ul>
+        <p class="muted-text" data-provider-no-match hidden>未找到匹配的模型。</p>
+      {% else %}
+        <p class="muted-text">暂无模型。{% if can_manage and provider.enabled and provider.key_configured %}可刷新目录或手动添加。{% endif %}</p>
+      {% endif %}
+    </section>
+
+    {% if can_manage %}
+    <footer class="ai-provider-footer">
+      <form method="post" action="/tenant/ai-providers/{{ provider.id }}/delete">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <button class="btn btn-danger-soft" type="submit" data-confirm-mode="confirm" data-confirm-tone="danger" data-confirm-title="删除供应商" data-confirm-message="删除连接和保存的密钥；正在使用的供应商不能删除。" data-confirm-confirm-text="删除"><span class="i i-trash" aria-hidden="true"></span>删除供应商</button>
+      </form>
+    </footer>
+    {% endif %}
+  </section>
+  {% endif %}
+</div>
+{% else %}
+<section class="work-surface ai-provider-empty">
+  <span class="ai-provider-symbol" aria-hidden="true"><span class="i i-link"></span></span>
+  <h2>尚未配置供应商</h2>
+  {% if can_manage %}
+  <p class="muted-text">添加 OpenAI 兼容接口后，可刷新目录或手动添加模型。</p>
+  <a class="btn" href="/tenant/ai-providers/new"><span class="i i-plus" aria-hidden="true"></span>新增供应商</a>
+  {% endif %}
 </section>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if form is none and provider and provider.model_count > 8 %}
+<script src="/static/js/ai-provider-catalog.js" defer></script>
 {% endif %}
 {% endblock %}

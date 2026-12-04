@@ -8,8 +8,12 @@ the provider's API root, for example `https://models.example.com/v1`, not a full
 ## Setup
 
 1. A tenant administrator adds a provider and saves its key.
-2. Use **刷新模型** to read `GET /models`, or enter model IDs/aliases manually,
-   one per line. A directory request does not invoke a generation endpoint.
+2. Select a provider from the list or the narrow-screen picker. In **模型目录**,
+   use **刷新模型** to read `GET /models`, or use **手动添加** to enter model IDs
+   or aliases, one per line. The directory shows whether each ID came from the
+   API or manual entry and offers search when it contains more than eight models.
+   Refreshing the directory keeps the selected provider open and does not
+   invoke a generation endpoint.
 3. In **AI 助手**, choose provider/model pairs independently for conversation,
    [vision](ai-vision.md) and [drawing](ai-drawing.md). Listed models are suggested;
    unlisted aliases can also be typed directly. The model field searches the
