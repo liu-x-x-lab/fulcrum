@@ -1,6 +1,7 @@
 import uuid
 
 from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy.dialects.mysql import MEDIUMTEXT
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.time import now_shanghai
@@ -997,6 +998,9 @@ class AiProvider(Base, TenantOwnedMixin, TimestampMixin):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     models_json: Mapped[str] = mapped_column(Text, default="[]")
     manual_models_json: Mapped[str] = mapped_column(Text, default="[]")
+    connection_json: Mapped[str | None] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql", "mariadb"), nullable=True)
+    model_options_json: Mapped[str | None] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql", "mariadb"), nullable=True)
+    catalog_updated_at: Mapped[DateTime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revision: Mapped[int] = mapped_column(Integer, default=1)
 
 

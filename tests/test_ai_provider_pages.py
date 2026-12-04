@@ -1,6 +1,7 @@
 """AI 供应商 CRUD 通过真实登录与 CSRF，不接触实际供应商。"""
 
 from urllib.parse import unquote
+import json
 
 from sqlalchemy import select
 import pytest
@@ -15,6 +16,91 @@ from test_provider_node_pages import _login, provider_page_context  # noqa: F401
 def _form(token, **overrides):
     return {"csrf_token": token, "name": "Example provider", "api_base": "https://models.example/v1",
         "api_key": "secret-example", "enabled": "on", "manual_models": "manual-one\nmanual-two", **overrides}
+
+
+def test_four_protocol_checks_use_saved_connection_and_reject_stale_adoption(provider_page_context, monkeypatch):
+    client, ids = provider_page_context
+    token = _login(client, "admin")
+    headers = {"Accept": "application/json"}
+    created = client.post("/tenant/ai-providers/save", data=_form(token, protocol="chat_completions",
+        headers="X-Account: private-header"), headers=headers).json()
+    path = f"/tenant/ai-providers/{created['provider_id']}"
+    original = created["connection"]["version"]
+    requests = {}
+    replies = {
+        "/chat/completions": {"choices": [{"message": {"content": "ok"}}]},
+        "/responses": {"output_text": "ok"},
+        "/messages": {"content": [{"type": "text", "text": "ok"}]},
+        "/models/fake:generateContent": {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]},
+    }
+    def request(_http, method, url, **kwargs):
+        endpoint = url.removeprefix("https://models.example/v1")
+        assert method == "POST" and kwargs["max_redirects"] == 0
+        requests[endpoint] = kwargs
+        return PluginHttpResponse(200, {}, json.dumps(replies[endpoint]).encode(), url)
+    monkeypatch.setattr(ai_providers.PluginHttpClient, "request", request)
+    for protocol, endpoint in zip(("chat_completions", "responses", "anthropic_messages", "gemini_generate_content"), replies):
+        response = client.post(path + "/check", headers=headers, data={"csrf_token": token, "kind": "protocol",
+            "model": "fake", "protocol": protocol, "version": original})
+        assert response.status_code == 200 and response.json()["path"] == endpoint
+        assert "private-header" not in response.text and "secret-example" not in response.text
+    assert list(requests) == list(replies)
+    for endpoint, field in (("/chat/completions", "messages"), ("/responses", "input"),
+                            ("/messages", "messages"), ("/models/fake:generateContent", "contents")):
+        request_data = requests[endpoint]
+        assert field in request_data["json_body"]
+        assert request_data["headers"]["x-account"] == "private-header"
+    assert requests["/chat/completions"]["headers"]["Authorization"] == "Bearer secret-example"
+    assert requests["/messages"]["headers"]["x-api-key"] == "secret-example"
+    assert requests["/models/fake:generateContent"]["headers"]["x-goog-api-key"] == "secret-example"
+
+    adopted = client.post(path + "/adopt-protocol", headers=headers, data={"csrf_token": token,
+        "version": original, "protocol": "responses"}).json()
+    assert adopted["ok"] and adopted["connection"]["version"] != original
+    stale = client.post(path + "/adopt-protocol", headers=headers, data={"csrf_token": token,
+        "version": original, "protocol": "anthropic_messages"}).json()
+    assert stale["stale"]
+    with ids["factory"]() as db:
+        provider = db.get(AiProvider, created["provider_id"])
+        assert decrypt_secret(provider.api_key_encrypted) == "secret-example"
+        assert "private-header" not in provider.connection_json
+
+
+def test_blank_template_follows_only_known_models_and_keeps_failed_refresh(provider_page_context, monkeypatch):
+    client, ids = provider_page_context
+    token = _login(client, "admin")
+    headers = {"Accept": "application/json"}
+    created = client.post("/tenant/ai-providers/save", headers=headers, data=_form(token,
+        template="custom-openai", protocol="chat_completions", api_key="env:FIXTURE", manual_models="")).json()
+    provider_id = created["provider_id"]
+    assert not created["connection"]["ready"] and created["connection"]["key_env"] == "FIXTURE"
+    monkeypatch.setenv(f"FULCRUM_AI_PROVIDER_KEY_{ids['alpha']}_FIXTURE", "tenant-only-value")
+    catalog = {"data": [
+        {"id": "known", "type": "chat", "context_length": 16000},
+        {"id": "unclear"}, {"id": "emb", "type": "embedding"},
+    ]}
+    path = f"/tenant/ai-providers/{provider_id}"
+    monkeypatch.setattr(ai_providers.PluginHttpClient, "request",
+        lambda *args, **kwargs: PluginHttpResponse(200, {}, json.dumps(catalog).encode(), "https://models.example"))
+    assert client.post(path + "/refresh", headers=headers, data={"csrf_token": token}).json()["ok"]
+    with ids["factory"]() as db:
+        provider = db.get(AiProvider, provider_id)
+        assert ai_providers.available_models(provider) == ["known"]
+        assert ai_providers.candidate_models(provider) == {"known", "unclear"}
+        revision = provider.revision
+    assert client.post(path + "/catalog-choices", headers=headers, data={"csrf_token": token, "revision": revision,
+        "follow_source": "on", "selection_delta": '{"unclear":true}'}).json()["ok"]
+
+    def unavailable(*args):
+        raise ValueError("fixture refresh failure")
+    monkeypatch.setattr(ai_providers, "fetch_models", unavailable)
+    assert client.post(path + "/refresh", headers=headers, data={"csrf_token": token}).json()["updated"]
+    page = client.get(f"/tenant/ai-providers?provider_id={provider_id}")
+    assert "fixture refresh failure" in page.text and "tenant-only-value" not in page.text
+    with ids["factory"]() as db:
+        provider = db.get(AiProvider, provider_id)
+        assert ai_providers.available_models(provider) == ["known"]
+        assert ai_providers.model_directory(provider)[0]["unclear"]["requires_context"]
 
 
 def test_provider_create_refresh_edit_and_delete(provider_page_context, monkeypatch):
