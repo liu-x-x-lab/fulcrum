@@ -11,7 +11,9 @@ from sqlalchemy import select
 expect = pytest.importorskip("playwright.sync_api").expect
 
 from app.models.entities import AiProvider, Chatroom, TenantAiSetting
+from app.services import ai_providers
 from app.services.group_features.ai_chat import get_override
+from app.services.plugin_runtime.http_client import PluginHttpResponse
 from test_ai_vision_settings import vision_page, _form  # noqa: F401
 from test_provider_node_pages import _login, provider_page_context  # noqa: F401
 from test_select_layout import browser  # noqa: F401
@@ -28,7 +30,7 @@ def _serve(route, client):
             return
     response = client.request(route.request.method, url.path + ("?" + url.query if url.query else ""),
         content=route.request.post_data,
-        headers={name: value for name, value in route.request.headers.items() if name in {"content-type", "x-requested-with", "x-csrf-token"}},
+        headers={name: value for name, value in route.request.headers.items() if name in {"accept", "content-type", "x-requested-with", "x-csrf-token"}},
         follow_redirects=True)
     route.fulfill(status=response.status_code, body=response.content,
         headers={name: value for name, value in response.headers.items() if name in {"content-type", "location"}})
@@ -82,13 +84,13 @@ def test_picker_keyboard_manual_alias_save_and_responsive_pages(vision_page, bro
         catalog = page.locator("[data-provider-catalog]")
         search = catalog.get_by_role("searchbox", name="搜索模型")
         search.fill("CATALOG-17")
-        expect(catalog.get_by_role("listitem")).to_have_text(["catalog-17 接口"])
-        expect(catalog.get_by_role("status")).to_have_text("匹配 1 / 21")
+        expect(catalog.get_by_role("listitem").locator(".ai-provider-model-copy")).to_have_text("catalog-17 接口")
+        expect(catalog.locator("[data-provider-model-count]")).to_have_text("匹配 1 / 23")
         search.fill("absent-model")
         expect(catalog.get_by_text("未找到匹配的模型。")).to_be_visible()
         search.fill("")
-        expect(catalog.get_by_role("listitem")).to_have_count(21)
-        expect(catalog.get_by_role("status")).to_have_text("21 个模型")
+        expect(catalog.get_by_role("listitem")).to_have_count(23)
+        expect(catalog.locator("[data-provider-model-count]")).to_have_text("23 个模型")
         delete = page.get_by_role("button", name="删除供应商")
         delete.click()
         dialog = page.get_by_role("dialog")
@@ -114,6 +116,74 @@ def test_picker_keyboard_manual_alias_save_and_responsive_pages(vision_page, bro
         expect(page.get_by_text("暂无模型。", exact=False)).to_be_visible()
         heading = page.locator(".ai-provider-heading")
         assert heading.locator("h2").bounding_box()["x"] > heading.locator(".ai-provider-symbol").bounding_box()["x"]
+        assert not errors
+    finally:
+        context.close()
+
+
+def test_provider_preset_tests_and_manual_model_editor(provider_page_context, browser, monkeypatch):
+    client, _ids = provider_page_context
+    _login(client, "admin")
+
+    def request(_http, method, url, **kwargs):
+        status, payload = (200, {"data": [{"id": "remote-model"}]}) if method == "GET" else (
+            200, {"choices": [{"message": {"content": "ok"}}], "usage": {"total_tokens": 5}},
+        )
+        return PluginHttpResponse(status, {}, json.dumps(payload).encode(), url)
+
+    monkeypatch.setattr(ai_providers.PluginHttpClient, "request", request)
+    context = browser.new_context(viewport={"width": 390, "height": 844}, reduced_motion="reduce")
+    context.route("http://fulcrum.test/**", lambda route: _serve(route, client))
+    page = context.new_page()
+    page.set_default_timeout(8000)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        page.goto("http://fulcrum.test/tenant/ai-providers/new")
+        page.get_by_role("link", name="DeepSeek").click()
+        expect(page.get_by_label("API 根地址")).to_have_value("https://api.deepseek.com")
+        key = page.locator("#provider-api-key")
+        expect(key).to_be_focused()
+        key.fill("fixture-secret")
+        page.get_by_role("button", name="显示 API 密钥").click()
+        expect(key).to_have_attribute("type", "text")
+        page.get_by_role("button", name="保存", exact=True).click()
+        expect(page.locator("#ai-provider-title")).to_have_text("DeepSeek")
+        assert "fixture-secret" not in page.content()
+
+        page.get_by_role("button", name="测试目录连接").click()
+        expect(page.locator("#provider-connection-result")).to_contain_text("返回 1 个有效模型")
+        expect(page.get_by_text("暂无模型。", exact=False)).to_be_visible()
+        page.get_by_role("button", name="同步目录").click()
+        expect(page.locator("#ai-provider-model-list")).to_contain_text("remote-model")
+
+        add = page.get_by_role("button", name="手动添加")
+        add.press("Enter")
+        dialog = page.get_by_role("dialog", name="添加手动模型")
+        entry = dialog.get_by_label("模型 ID（每行一个，可批量添加）")
+        expect(entry).to_be_focused()
+        entry.fill("manual-1\nmanual-2")
+        dialog.get_by_role("button", name="添加", exact=True).click()
+        page.locator("[data-provider-filter]").select_option("manual", force=True)
+        expect(page.locator("[data-provider-model-count]")).to_have_text("匹配 2 / 3")
+        page.get_by_role("button", name="编辑 manual-1", exact=True).click()
+        editor = page.get_by_role("dialog", name="编辑手动模型")
+        editor.get_by_label("模型 ID", exact=True).fill("bad id")
+        editor.get_by_role("button", name="保存", exact=True).click()
+        expect(editor.get_by_role("alert")).to_contain_text("不能包含空白")
+        expect(editor.get_by_label("模型 ID", exact=True)).to_have_value("bad id")
+        editor.get_by_label("模型 ID", exact=True).fill("renamed-model")
+        editor.get_by_role("button", name="保存", exact=True).click()
+        expect(page.get_by_role("button", name="编辑 renamed-model", exact=True)).to_be_visible()
+        page.get_by_role("button", name="测试 renamed-model", exact=True).click()
+        page.get_by_role("dialog").get_by_role("button", name="开始测试").click()
+        expect(page.get_by_text("模型已返回文本", exact=False)).to_contain_text("5 tokens")
+
+        page.get_by_role("button", name="移除 renamed-model", exact=True).click()
+        page.get_by_role("dialog").get_by_role("button", name="移除", exact=True).click()
+        expect(page.locator("#ai-provider-model-list")).not_to_contain_text("renamed-model")
+        expect(page.locator("#ai-provider-model-list")).to_contain_text("remote-model")
+        assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
         assert not errors
     finally:
         context.close()

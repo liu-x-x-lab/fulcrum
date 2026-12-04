@@ -60,6 +60,7 @@ class PluginTextGenerationClient:
         api_protocol: str = "chat_completions",
         reasoning_effort: str | None = None,
         stream: bool = False,
+        max_redirects: int = 2,
     ) -> PluginTextGenerationResult:
         """调用 OpenAI-compatible 文本接口，并只返回文本与总 token 数。
 
@@ -115,7 +116,7 @@ class PluginTextGenerationClient:
                 connect_timeout_seconds=max(1, min(int(timeout_seconds), 300)),
                 total_timeout_seconds=max(5, min(int(timeout_seconds), 300)),
                 max_response_bytes=2 * 1024 * 1024,
-                max_redirects=0 if images else 2,
+                max_redirects=0 if images else max_redirects,
             )
         except PluginHttpError as exc:
             raise PluginTextGenerationError("文本生成服务暂时不可用") from exc

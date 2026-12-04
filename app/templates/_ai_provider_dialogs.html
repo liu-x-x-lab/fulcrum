@@ -1,0 +1,50 @@
+{% set editing_model = model_form and model_form.operation == 'edit' %}
+<dialog class="app-modal" id="provider-model-editor" aria-labelledby="provider-model-editor-title"{% if model_form %} data-reopen{% endif %}>
+  <div class="app-modal-card">
+    <div class="app-modal-head">
+      <h2 id="provider-model-editor-title">{{ '编辑手动模型' if editing_model else '添加手动模型' }}</h2>
+      <button class="btn btn-secondary app-modal-close" type="button" data-modal-close aria-label="关闭">×</button>
+    </div>
+    <form method="post" action="/tenant/ai-providers/{{ provider.id }}/manual-models" class="form-grid">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <input type="hidden" name="operation" value="{{ 'edit' if editing_model else 'add' }}" />
+      <input type="hidden" name="original" value="{{ model_form.original if model_form else '' }}" />
+      <input type="hidden" name="revision" value="{{ model_form.revision if model_form else provider.revision }}" data-current-revision="{{ provider.revision }}" />
+      <label class="full-row" data-model-single{% if not editing_model %} hidden{% endif %}>
+        <span>模型 ID</span>
+        <input name="entry" maxlength="100" autocomplete="off" spellcheck="false" value="{{ model_form.entry if editing_model else '' }}" required{% if not editing_model %} disabled{% endif %} />
+      </label>
+      <label class="full-row" data-model-bulk{% if editing_model %} hidden{% endif %}>
+        <span>模型 ID（每行一个，可批量添加）</span>
+        <textarea name="entry" rows="5" maxlength="50500" spellcheck="false" placeholder="custom-model&#10;private-alias" required{% if editing_model %} disabled{% endif %}>{{ model_form.entry if model_form and not editing_model else '' }}</textarea>
+      </label>
+      <p class="full-row muted-text ai-provider-feedback" data-model-references{% if not editing_model %} hidden{% endif %}>如需更换实际使用的模型，请编辑对应的 AI 助手或群设置。</p>
+      <p class="full-row ai-provider-result" data-state="error" role="alert" data-model-error{% if not model_form %} hidden{% endif %}>{{ model_form.error if model_form else '' }}</p>
+      <div class="full-row form-actions-inline">
+        <button class="btn" type="submit">{{ '保存' if editing_model else '添加' }}</button>
+        <button class="btn btn-ghost" type="button" data-modal-close>取消</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
+{% if can_check %}
+<dialog class="app-modal" id="provider-chat-check" aria-labelledby="provider-chat-check-title">
+  <div class="app-modal-card">
+    <div class="app-modal-head">
+      <h2 id="provider-chat-check-title">测试文本生成</h2>
+      <button class="btn btn-secondary app-modal-close" type="button" data-modal-close aria-label="关闭">×</button>
+    </div>
+    <form method="post" action="/tenant/ai-providers/{{ provider.id }}/check" class="form-grid" data-provider-check="provider-chat-result">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="kind" value="chat" />
+      <label class="full-row"><span>模型 ID</span><input name="model" maxlength="100" autocomplete="off" spellcheck="false" aria-describedby="provider-chat-hint" required /></label>
+      <p class="full-row muted-text ai-provider-feedback" id="provider-chat-hint">向所填模型发送一次短文本请求，可能产生费用。</p>
+      <p class="full-row ai-provider-result" id="provider-chat-result" role="status"></p>
+      <div class="full-row form-actions-inline">
+        <button class="btn" type="submit">开始测试</button>
+        <button class="btn btn-ghost" type="button" data-modal-close>关闭</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+{% endif %}

@@ -7,13 +7,19 @@ the provider's API root, for example `https://models.example.com/v1`, not a full
 
 ## Setup
 
-1. A tenant administrator adds a provider and saves its key.
-2. Select a provider from the list or the narrow-screen picker. In **模型目录**,
-   use **刷新模型** to read `GET /models`, or use **手动添加** to enter model IDs
-   or aliases, one per line. The directory shows whether each ID came from the
-   API or manual entry and offers search when it contains more than eight models.
-   Refreshing the directory keeps the selected provider open and does not
-   invoke a generation endpoint.
+1. A tenant administrator adds a provider using a connection preset or a custom
+   API root, then saves its key. **实际请求地址** shows the resolved directory and
+   text-generation endpoints. **测试目录连接** uses the saved configuration to
+   check `GET /models` and shows the result and latency without updating the
+   catalog.
+2. In **模型目录**, use **同步目录** to replace the fetched catalog after a
+   successful response. A failed sync keeps the last saved catalog. Use
+   **手动添加** to add one or more model IDs or aliases, one per line, and use
+   row actions to edit or remove a manual entry. Manual entries survive a
+   successful sync. Search by model ID or filter by source or current references.
+   **配置引用** shows conversation, vision, drawing, and explicit group model
+   selections. The directory also shows referenced model IDs outside the saved
+   catalog. Edit the capability or group configuration to change its selection.
 3. In **AI 助手**, choose provider/model pairs independently for conversation,
    [vision](ai-vision.md) and [drawing](ai-drawing.md). Listed models are suggested;
    unlisted aliases can also be typed directly. The model field searches the
@@ -28,10 +34,11 @@ the provider's API root, for example `https://models.example.com/v1`, not a full
    the inherited provider. Vision and drawing use their tenant-level selections,
    with separate group permission switches.
 
-A successful model-directory response does not prove that a model supports
-images, vision or any particular endpoint. Use the explicit text/vision tests
-for those capabilities; they can incur provider charges. Saving settings or
-refreshing the directory never generates a paid sample image.
+Use a model row's **测试** button or **输入 ID 测试** to send one short text
+request to `POST /chat/completions` and see the result, latency, and reported
+token usage. Text tests can incur provider charges. Use the vision test in
+**AI 助手** to verify vision. Directory access, text generation, vision, and
+drawing are separate capabilities.
 
 ## Credentials and access
 
@@ -41,7 +48,7 @@ unchanged. Changing the base requires a new key to enable the connection. To
 remove a key, disable the provider and use the explicit clear control. Requests
 carrying a provider key do not follow redirects.
 
-Only tenant administrators can add, change, refresh or delete connections; mutations
+Only tenant administrators can add, change, test, sync or delete connections; mutations
 also require CSRF and an active subscription. All lookups and selections are
 tenant-scoped. Stale model refreshes cannot overwrite a changed connection.
 Disabled, missing or foreign selections fail closed: no other provider's key is
