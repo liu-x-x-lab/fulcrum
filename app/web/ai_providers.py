@@ -19,6 +19,7 @@ from app.services.ai_provider_catalog import GROUPS, TEMPLATES, model_series
 from app.services.ai_provider_options import decode_object, resolve_env, stored_connection
 from app.services.plugin_runtime.text_generation import MODEL_PROTOCOLS, PluginTextGenerationError, ProviderProbeError, protocol_endpoint
 from app.services.saas_auth import has_tenant_role
+from app.services.security import decrypt_secret
 from app.services.tenant_admin import TenantPolicyError, require_tenant_mutation_allowed
 from app.web.auth_common import require_tenant_csrf
 from app.web.shared.access import enforce_role, get_session, require_user
@@ -70,12 +71,13 @@ def _model_rows(item, db):
     editable_source = {"label", "series", "context", "max_output", "vision", "supports_reasoning", "price_input", "price_output"}
     for model in sorted(listed | labels.keys()):
         options = dict(options_by_name.get(model, {}))
-        has_headers = bool(options.pop("headers", None))
+        headers = options.pop("headers", None)
+        header_names = sorted(decode_object(decrypt_secret(headers))) if headers else []
         source_values = {key: value for key, value in source.get(model, {}).items() if key in editable_source}
         entries.append({"id": model, "fetched": model in fetched, "manual": model in manual,
                         "source": source_values, "overridden": any(options.get(k) != v for k, v in source_values.items()),
                         "source_missing": bool(item.catalog_updated_at and model not in fetched and model not in manual),
-                        "references": labels.get(model, []), "options": options, "has_headers": has_headers,
+                        "references": labels.get(model, []), "options": options, "header_names": header_names,
                         "series": model_series(model, options), "listed": model in listed,
                         "enabled": ai_providers.model_is_enabled(options)})
     built_in = ai_providers.provider_template(item).get("models", {})
@@ -417,7 +419,7 @@ def update_model_options(provider_id: int, request: Request, model: str = Form(.
     context: str = Form(""), max_output: str = Form(""), vision: str = Form(""), reasoning: str = Form(""),
     price_input: str = Form(""), price_output: str = Form(""), compact_mode: str = Form("global"),
     compact_value: str = Form(""), headers: str = Form(""), clear_headers: str = Form(""), csrf_token: str = Form(""),
-    supports_reasoning: str = Form("")):
+    supports_reasoning: str = Form(""), header_delta: str = Form("")):
     principal = enforce_role(request, "tenant_admin")
     with get_session() as db:
         require_tenant_csrf(db, request, csrf_token)
@@ -428,7 +430,7 @@ def update_model_options(provider_id: int, request: Request, model: str = Form(.
                 "operation": operation, "enabled": enabled, "label": label, "series": series, "context": context,
                 "max_output": max_output, "vision": vision, "reasoning": reasoning, "price_input": price_input,
                 "price_output": price_output, "compact_mode": compact_mode, "compact_value": compact_value,
-                "headers": headers, "clear_headers": clear_headers,
+                "headers": headers, "clear_headers": clear_headers, "header_delta": header_delta,
                 "supports_reasoning": supports_reasoning,
             }, restore=operation == "restore")
             updated_revision = provider.revision

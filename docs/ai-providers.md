@@ -25,7 +25,9 @@ paths. Image generation and editing use the provider's OpenAI Images endpoints.
   a context value before enabling. Existing connections keep their imported
   model behavior. **设置** edits the display name, series, limits,
   capabilities, prices, history budget, and model request headers. Template
-  values are shown alongside edits and can be restored by field.
+  values are shown alongside edits and can be restored by field. Add, update,
+  or remove model request headers individually under **高级**. Leaving a saved
+  header value blank preserves that value.
 - **检测协议** tries all four formats against the saved base address, with one
   request per format. Change the detection model ID if needed. You can adopt a
   successful format while its connection version matches. **检测全部** sends one

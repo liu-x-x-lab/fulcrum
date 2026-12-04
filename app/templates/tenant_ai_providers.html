@@ -123,7 +123,7 @@
             <div class="ai-provider-model-meta section-meta">{% if model.options.context %}<span>{{ model.options.context }} 上下文</span>{% endif %}{% if model.options.vision %}<span>视觉</span>{% endif %}{% if model.options.supports_reasoning %}<span>推理</span>{% endif %}{% if model.options.tools %}<span>工具调用</span>{% endif %}</div>
             <p class="ai-provider-result" data-model-saved-result></p>
           </div>
-          {% if can_manage %}<button type="button" class="btn btn-ghost btn-small" data-provider-model-settings="{{ model.options|tojson|forceescape }}" data-model-source="{{ model.source|tojson|forceescape }}" data-model-id="{{ model.id }}" data-has-headers="{{ 'true' if model.has_headers else 'false' }}" data-settings-provider="{{ item.id }}" data-settings-revision="{{ item.revision }}" aria-label="设置 {{ model.id }}">设置</button>{% endif %}
+          {% if can_manage %}<button type="button" class="btn btn-ghost btn-small" data-provider-model-settings="{{ model.options|tojson|forceescape }}" data-model-source="{{ model.source|tojson|forceescape }}" data-model-id="{{ model.id }}" data-model-headers="{{ model.header_names|tojson|forceescape }}" data-settings-provider="{{ item.id }}" data-settings-revision="{{ item.revision }}" aria-label="设置 {{ model.id }}">设置</button>{% endif %}
         </li>{% endfor %}
       </ul></template><div data-overview-host></div>
       <a class="btn btn-ghost btn-small" href="/tenant/ai-providers?provider_id={{ item.id }}">打开供应商设置</a>
@@ -282,7 +282,7 @@
               </form>
               {% endif %}
               {% if can_manage and model.listed %}
-              <button type="button" class="btn btn-ghost btn-small" data-modal-open="provider-model-settings" data-provider-model-settings="{{ model.options|tojson|forceescape }}" data-model-source="{{ model.source|tojson|forceescape }}" data-model-id="{{ model.id }}" data-has-headers="{{ 'true' if model.has_headers else 'false' }}" aria-label="设置 {{ model.id }}">设置</button>
+              <button type="button" class="btn btn-ghost btn-small" data-modal-open="provider-model-settings" data-provider-model-settings="{{ model.options|tojson|forceescape }}" data-model-source="{{ model.source|tojson|forceescape }}" data-model-id="{{ model.id }}" data-model-headers="{{ model.header_names|tojson|forceescape }}" aria-label="设置 {{ model.id }}">设置</button>
               <form method="post" action="/tenant/ai-providers/{{ provider.id }}/model-options">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="operation" value="enabled" />
                 <input type="hidden" name="revision" value="{{ provider.revision }}" /><input type="hidden" name="model" value="{{ model.id }}" />
@@ -330,7 +330,7 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/js/ai-provider-catalog.js?v=20261204d" defer></script>
+<script src="/static/js/ai-provider-catalog.js?v=20261204e" defer></script>
 <script src="/static/js/ai-provider-workbench.js?v=20261204d" defer></script>
 {% if form is not none %}<script src="/static/js/auth.js" defer></script>{% endif %}
 {% endblock %}

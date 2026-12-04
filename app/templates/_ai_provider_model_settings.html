@@ -20,10 +20,18 @@
       <label><span>阈值</span><input name="compact_value" type="number" min="1" max="10000000" /></label>
       <details class="full-row ai-provider-advanced">
         <summary>高级</summary>
-        <div class="form-grid">
-          <label class="full-row"><span>模型请求头（每行一个）</span><textarea name="headers" rows="3" maxlength="12000" autocomplete="off" spellcheck="false" placeholder="X-Tenant: example"></textarea></label>
-          <label class="full-row checkbox-field" data-model-clear-headers hidden><input name="clear_headers" type="checkbox" /><span>清除已加密保存的模型请求头</span></label>
-        </div>
+        <fieldset class="ai-provider-headers">
+          <legend>模型请求头</legend>
+          <div data-model-header-rows></div>
+          <button type="button" class="btn btn-ghost btn-small" data-model-header-add>添加请求头</button>
+          <template data-model-header-template>
+            <div class="ai-provider-header-row">
+              <input aria-label="请求头名称" placeholder="X-Tenant" maxlength="128" autocomplete="off" spellcheck="false" />
+              <input aria-label="请求头值" type="password" placeholder="值或 env:变量名" maxlength="12000" autocomplete="new-password" />
+              <button type="button" class="btn btn-ghost btn-small" aria-label="移除请求头">移除</button>
+            </div>
+          </template>
+        </fieldset>
       </details>
       <p class="full-row ai-provider-result" data-state="error" role="alert" data-model-options-error></p>
       <div class="full-row form-actions-inline">

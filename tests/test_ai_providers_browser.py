@@ -122,8 +122,11 @@ def test_picker_keyboard_manual_alias_save_and_responsive_pages(vision_page, bro
 def test_provider_preset_tests_and_manual_model_editor(provider_page_context, browser, monkeypatch):
     client, _ids = provider_page_context
     _login(client, "admin")
+    model_requests = []
 
     def request(_http, method, url, **kwargs):
+        if method == "POST":
+            model_requests.append(kwargs["headers"])
         status, payload = (200, {"data": [{"id": "remote-model", "type": "chat", "context_length": 32000}]}) if method == "GET" else (
             200, {"choices": [{"message": {"content": "ok"}}], "usage": {"total_tokens": 5}},
         )
@@ -178,10 +181,29 @@ def test_provider_preset_tests_and_manual_model_editor(provider_page_context, br
         page.get_by_role("button", name="设置 renamed-model", exact=True).click()
         settings = page.get_by_role("dialog", name="模型设置")
         settings.get_by_label("上下文窗口").fill("16000")
-        settings.get_by_role("button", name="保存", exact=True).click()
+        settings.get_by_text("高级", exact=True).click()
+        for name, value in (("X-Keep", "secret-keep"), ("X-Update", "secret-before"), ("X-Remove", "secret-remove")):
+            settings.get_by_role("button", name="添加请求头").click()
+            settings.get_by_label("请求头名称").last.fill(name)
+            settings.get_by_label("请求头值").last.fill(value)
+        with page.expect_navigation(wait_until="domcontentloaded"):
+            settings.get_by_role("button", name="保存", exact=True).click()
+
+        page.get_by_role("button", name="设置 renamed-model", exact=True).click()
+        settings.get_by_text("高级", exact=True).click()
+        expect(settings.get_by_label("x-keep 请求头值")).to_have_value("")
+        assert "secret-keep" not in page.content()
+        settings.get_by_label("x-update 请求头值").fill("secret-after")
+        settings.get_by_role("button", name="移除请求头 x-remove").click()
+        with page.expect_navigation(wait_until="domcontentloaded"):
+            settings.get_by_role("button", name="保存", exact=True).click()
         page.get_by_role("switch", name="启用 renamed-model", exact=True).click()
         page.get_by_role("button", name="测试 renamed-model", exact=True).click()
         expect(page.get_by_text("模型已返回文本", exact=False)).to_contain_text("5 tokens")
+        headers = {name.lower(): value for name, value in model_requests[-1].items()}
+        assert headers["x-keep"] == "secret-keep"
+        assert headers["x-update"] == "secret-after"
+        assert "x-remove" not in headers
 
         page.get_by_role("button", name="移除 renamed-model", exact=True).click()
         page.get_by_role("dialog").get_by_role("button", name="移除", exact=True).click()

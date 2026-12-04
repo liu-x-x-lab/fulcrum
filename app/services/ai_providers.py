@@ -15,7 +15,7 @@ from app.models.entities import AiProvider, Chatroom, TenantAiSetting
 from app.core.time import now_shanghai
 from app.services.ai_provider_catalog import TEMPLATES
 from app.services.ai_provider_options import (
-    ENV_ALIAS, ConnectionOptions, decode_object, replace_headers, resolve_env, resolve_header_values,
+    ENV_ALIAS, ConnectionOptions, decode_object, patch_headers, replace_headers, resolve_env, resolve_header_values,
     stored_connection, update_connection,
 )
 from app.services.group_features.ai_chat import FEATURE as AI_CHAT, get_override
@@ -464,6 +464,7 @@ def save_model_options(db: Session, provider: AiProvider, revision: int, model: 
             else:
                 options[key] = value
         replace_headers(options, fields.get("headers", ""), fields.get("clear_headers") == "on")
+        patch_headers(options, fields.get("header_delta", ""))
     rows[model] = options
     _update_at_revision(db, provider.id, revision, "模型配置已改变，请重新打开模型设置",
         model_options_json=json.dumps(rows, ensure_ascii=False))

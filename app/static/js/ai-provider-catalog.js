@@ -163,9 +163,54 @@
   if (modelSettings) {
     const modal = modelSettings.closest('dialog');
     const error = modelSettings.querySelector('[data-model-options-error]');
+    const headerRows = modelSettings.querySelector('[data-model-header-rows]');
+    const headerTemplate = modelSettings.querySelector('[data-model-header-template]');
+    const addHeader = modelSettings.querySelector('[data-model-header-add]');
+    let savedHeaders = [];
     let openTrigger;
     let saving = false;
     let originListeners;
+
+    function appendHeader(savedName = '') {
+      const row = headerTemplate.content.firstElementChild.cloneNode(true);
+      const [name, value] = row.querySelectorAll('input');
+      const remove = row.querySelector('button');
+      if (savedName) {
+        name.value = savedName;
+        name.readOnly = true;
+        value.placeholder = '已设置，留空保留原值';
+        value.setAttribute('aria-label', `${savedName} 请求头值`);
+        remove.setAttribute('aria-label', `移除请求头 ${savedName}`);
+      }
+      remove.addEventListener('click', () => { row.remove(); addHeader.focus(); });
+      headerRows.append(row);
+      return name;
+    }
+
+    function headerChanges() {
+      const changes = new Map(savedHeaders.map((name) => [name, null]));
+      const names = new Set();
+      for (const row of headerRows.children) {
+        const [name, value] = row.querySelectorAll('input');
+        const key = name.value.trim().toLowerCase();
+        const raw = value.value.trim();
+        if (!key && !raw && !name.readOnly) continue;
+        if (!key || names.has(key)) {
+          name.focus();
+          throw new Error('请为每个请求头填写名称和值，名称不能重复。');
+        }
+        if (!raw && !name.readOnly) {
+          value.focus();
+          throw new Error('请为请求头填写值。');
+        }
+        names.add(key);
+        if (raw) changes.set(key, raw);
+        else changes.delete(key);
+      }
+      return Array.from(changes);
+    }
+
+    addHeader.addEventListener('click', () => appendHeader().focus());
     document.addEventListener('click', (event) => {
       const button = event.target.closest('[data-provider-model-settings]');
       if (!button) return;
@@ -212,7 +257,9 @@
         restore.addEventListener('click', () => { fill(value); update(); field.focus(); });
         update();
       }
-      modelSettings.querySelector('[data-model-clear-headers]').hidden = button.dataset.hasHeaders !== 'true';
+      savedHeaders = JSON.parse(button.dataset.modelHeaders);
+      headerRows.replaceChildren();
+      savedHeaders.forEach(appendHeader);
       queueMicrotask(() => modelSettings.elements.namedItem('label').focus());
     });
     modal.addEventListener('close', () => { originListeners?.abort(); openTrigger?.focus(); });
@@ -220,15 +267,20 @@
     modelSettings.addEventListener('submit', async (event) => {
       event.preventDefault();
       if (saving) return;
-      saving = true;
       error.textContent = '';
-      const result = await post(modelSettings.action, new FormData(modelSettings, event.submitter));
+      const data = new FormData(modelSettings, event.submitter);
+      if (data.get('operation') !== 'restore') {
+        try {
+          const changes = headerChanges();
+          if (changes.length) data.set('header_delta', JSON.stringify(changes));
+        }
+        catch (failure) { error.textContent = failure.message; return; }
+      }
+      saving = true;
+      const result = await post(modelSettings.action, data);
       saving = false;
       if (result.ok) applyRevision(result);
-      else {
-        error.textContent = result.message;
-        modelSettings.elements.headers.value = '';
-      }
+      else error.textContent = result.message;
     });
   }
 
