@@ -45,6 +45,14 @@ def ingest_inbound_event(
         if contains_request(payload):
             return {"ok": True, "ignored": True, "mapped": False, "normalized": {}, "deduplicated": False,
                     "reason": "friend_request_requires_sync", "raw_event_id": None}
+    if channel.channel_type == "wechat_webridge":
+        from app.services.wechat_webridge import friend_requests as webridge_friend_requests
+
+        if webridge_friend_requests.is_friend_request_event(payload):
+            webridge_friend_requests.receive(db, channel, payload)
+            db.commit()
+            return {"ok": True, "ignored": True, "mapped": False, "normalized": {}, "deduplicated": False,
+                    "reason": "webridge_friend_request_captured", "raw_event_id": None}
     logger.info(
         "ingesting inbound event",
         extra={"channel_id": channel.id, "channel_type": channel.channel_type, "source": source or channel.channel_type},

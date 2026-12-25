@@ -101,6 +101,8 @@ def _completed_message(job: TaskJob, action: str, label: str) -> str | None:
         if action in _DIRECTORIES:
             count = _directory_count(detail, action)
             return f"{label}完成，{count[0]} {count[1]}" if count is not None else None
+        if action == "accept_friend_request":
+            return f"{label}完成，已通过申请"
         if action in {"get_group_invitation", "accept_group_invitation"}:
             inner = as_object(detail.get("result")) or detail
             status = str(inner.get("status") or "").strip().lower()
