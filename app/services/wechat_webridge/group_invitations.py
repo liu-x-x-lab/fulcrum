@@ -354,6 +354,194 @@ def can_accept_row(
     return False
 
 
+def invitation_disabled_reason(
+    row: WebridgeGroupInvitation,
+    *,
+    can_edit: bool,
+    enabled: bool,
+    has_owner: bool,
+    online: bool,
+    supports_accept: bool,
+    can_accept: bool,
+) -> str:
+    """统一计算不可点击「同意加入」的中文原因，供收件箱与消息中心共同消费。"""
+
+    if row.status in ("querying", "accepting", "joined", "already_joined") or can_accept:
+        return ""
+    if not can_edit:
+        return "当前为只读权限，无操作权限"
+    if not enabled:
+        return "微桥账号已停用"
+    if not has_owner or not online:
+        return "微桥设备当前离线，请恢复连接后再试"
+    if not supports_accept:
+        return "微桥版本暂不支持远程同意，请升级重连"
+    if row.status in ("accepted", "unknown") or row.request_submitted:
+        return "已发起同意，请点击刷新状态核实"
+    if row.status == "restricted":
+        return row.error_message or (
+            f"受限：{row.restriction_code}" if row.restriction_code else "当前邀请受限，暂不可加入"
+        )
+    if row.status == "failed":
+        if row.error_message:
+            return row.error_message
+        if row.error_code == "MESSAGE_CONTEXT_NOT_FOUND":
+            return "原消息已超出手机缓存窗口"
+        return "当前邀请不可加入"
+    return ""
+
+
+def build_untracked_invitation_card(view: dict[str, Any], channel: Channel | None) -> dict[str, Any]:
+    """未命中已入库记录但属于微信入群邀请链接时，生成统一脱敏降级卡片数据。"""
+
+    cid = int(channel.id) if channel is not None and channel.id else 0
+    return {
+        "linked": False,
+        "id": 0,
+        "channel_id": cid,
+        "room_name": "",
+        "card_title": str(view.get("title") or "入群邀请"),
+        "card_desc": str(view.get("desc") or ""),
+        "member_count": None,
+        "status": "untracked",
+        "status_label": "未纳入列表",
+        "status_tone": "pending",
+        "error_code": "",
+        "error_message": "",
+        "restriction_code": "",
+        "warning": "",
+        "can_accept": False,
+        "can_query": False,
+        "disabled_reason": "入群邀请（未纳入当前账号可处理列表）",
+        "chatroom_url": "",
+        "inbox_url": f"/chatrooms/invitations?channel_id={cid}" if cid else "/chatrooms/invitations",
+        "accept_url": "",
+        "query_url": "",
+        "updated_at": "",
+    }
+
+
+def lookup_for_messages(
+    db: Session,
+    channel: Channel | None,
+    messages: list[Any],
+    *,
+    can_edit: bool = False,
+) -> dict[int, dict[str, Any]]:
+    """为消息中心的一页私聊消息批量关联微桥入群邀请记录（单次 SQL，严禁 N+1）。"""
+
+    if channel is None or channel.channel_type != "wechat_webridge" or not messages:
+        return {}
+    owner = channel_owner_account_id(channel)
+    if not owner:
+        return {}
+
+    ext_to_msg_ids: dict[str, list[int]] = {}
+    for msg in messages:
+        ext_id = str(getattr(msg, "external_message_id", None) or "").strip()
+        if is_valid_message_id(ext_id):
+            ext_to_msg_ids.setdefault(ext_id, []).append(int(msg.id))
+    if not ext_to_msg_ids:
+        return {}
+
+    def _query_records() -> list[WebridgeGroupInvitation]:
+        return list(
+            db.scalars(
+                select(WebridgeGroupInvitation).where(
+                    WebridgeGroupInvitation.tenant_id == channel.tenant_id,
+                    WebridgeGroupInvitation.channel_id == channel.id,
+                    WebridgeGroupInvitation.owner_account_id == owner,
+                    WebridgeGroupInvitation.message_id.in_(list(ext_to_msg_ids.keys())),
+                )
+            ).all()
+        )
+
+    records = _query_records()
+    if not records:
+        return {}
+
+    # 若当前页存在进行中邀请，顺带触发一次超时回收，避免离线场景卡片长期停在提交中/查询中。
+    if any(rec.status in ("querying", "accepting") for rec in records):
+        if service.reap_stale_commands(db, channel) > 0:
+            db.commit()
+            records = _query_records()
+
+    room_lookup: dict[str, int] = {}
+    room_ids = list({rec.room_id for rec in records if rec.room_id})
+    if room_ids:
+        for room_db_id, ext_id in db.execute(
+            select(Chatroom.id, Chatroom.external_id).where(
+                Chatroom.tenant_id == channel.tenant_id,
+                Chatroom.channel_id == channel.id,
+                Chatroom.external_id.in_(room_ids),
+            )
+        ).all():
+            room_lookup[str(ext_id)] = int(room_db_id)
+
+    bot = db.get(Bot, int(channel.bot_id)) if channel.bot_id else None
+    enabled = bool(channel.is_enabled and bot is not None and bot.deleted_at is None and bot.is_enabled)
+    online = channel_is_online(channel)
+    usable = enabled and online and bool(owner)
+    caps = channel_capabilities(channel)
+    supports_accept = CMD_ACCEPT_INVITATION in caps
+    supports_query = CMD_GET_INVITATION in caps
+    cid = int(channel.id)
+
+    result: dict[int, dict[str, Any]] = {}
+    for rec in records:
+        status_label, status_tone = STATUS_META.get(rec.status, (rec.status, "pending"))
+        can_query = can_query_row(
+            rec,
+            can_edit=can_edit,
+            channel_usable=usable,
+            supports_query=supports_query,
+        )
+        can_accept = can_accept_row(
+            rec,
+            can_edit=can_edit,
+            channel_usable=usable,
+            supports_accept=supports_accept,
+        )
+        disabled_reason = invitation_disabled_reason(
+            rec,
+            can_edit=can_edit,
+            enabled=enabled,
+            has_owner=bool(owner),
+            online=online,
+            supports_accept=supports_accept,
+            can_accept=can_accept,
+        )
+        room_db_id = room_lookup.get(rec.room_id) if rec.room_id else None
+        chatroom_url = f"/channels/{cid}/chatrooms/{room_db_id}" if room_db_id else ""
+        card = {
+            "linked": True,
+            "id": int(rec.id),
+            "channel_id": cid,
+            "room_name": rec.room_name or "",
+            "card_title": rec.card_title or "",
+            "card_desc": rec.card_desc or "",
+            "member_count": rec.member_count,
+            "status": rec.status,
+            "status_label": status_label,
+            "status_tone": status_tone,
+            "error_code": rec.error_code or "",
+            "error_message": rec.error_message or "",
+            "restriction_code": rec.restriction_code or "",
+            "warning": rec.warning or "",
+            "can_accept": can_accept,
+            "can_query": can_query,
+            "disabled_reason": disabled_reason,
+            "chatroom_url": chatroom_url,
+            "inbox_url": f"/chatrooms/invitations?channel_id={cid}",
+            "accept_url": f"/channels/{cid}/wechat-webridge/invitations/{int(rec.id)}/accept",
+            "query_url": f"/channels/{cid}/wechat-webridge/invitations/{int(rec.id)}/query",
+            "updated_at": rec.updated_at.isoformat() if rec.updated_at else "",
+        }
+        for msg_id in ext_to_msg_ids.get(rec.message_id, ()):
+            result[msg_id] = dict(card)
+    return result
+
+
 def active_webridge_channels(db: Session, tenant_id: int) -> list[Channel]:
     """查询当前租户下所有未删除的微桥渠道。"""
 
@@ -516,6 +704,18 @@ def build_invitations_page(
         status_label, status_tone = STATUS_META.get(rec.status, (rec.status, "pending"))
         room_db_id = room_lookup.get((int(rec.channel_id), rec.room_id)) if rec.room_id else None
         chatroom_url = f"/channels/{int(rec.channel_id)}/chatrooms/{room_db_id}" if room_db_id else ""
+        can_query = can_query_row(
+            rec,
+            can_edit=can_edit,
+            channel_usable=bool(ch_info.get("usable")),
+            supports_query=bool(ch_info.get("supports_query")),
+        )
+        can_accept = can_accept_row(
+            rec,
+            can_edit=can_edit,
+            channel_usable=bool(ch_info.get("usable")),
+            supports_accept=bool(ch_info.get("supports_accept")),
+        )
         rows.append({
             "id": int(rec.id),
             "channel_id": int(rec.channel_id),
@@ -539,17 +739,16 @@ def build_invitations_page(
             "received_at": rec.received_at,
             "checked_at": rec.checked_at,
             "accepted_at": rec.accepted_at,
-            "can_query": can_query_row(
+            "can_query": can_query,
+            "can_accept": can_accept,
+            "disabled_reason": invitation_disabled_reason(
                 rec,
                 can_edit=can_edit,
-                channel_usable=bool(ch_info.get("usable")),
-                supports_query=bool(ch_info.get("supports_query")),
-            ),
-            "can_accept": can_accept_row(
-                rec,
-                can_edit=can_edit,
-                channel_usable=bool(ch_info.get("usable")),
+                enabled=bool(ch_info.get("enabled")),
+                has_owner=bool(ch_info.get("owner_account_id")),
+                online=bool(ch_info.get("online")),
                 supports_accept=bool(ch_info.get("supports_accept")),
+                can_accept=can_accept,
             ),
         })
 

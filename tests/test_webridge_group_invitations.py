@@ -889,3 +889,195 @@ def test_alembic_migration_20261225_0053_sqlite_and_mariadb_ddl(tmp_path: Path, 
     assert "CREATE TABLE webridge_group_invitations" in ddl
     assert "uq_webridge_group_inv_msg" in ddl
     assert "DROP TABLE webridge_group_invitations" in ddl
+
+
+# ---------- 5. UX 完善契约：disabled_reason、消息中心卡片脱敏与 /chatrooms 二级导航 ----------
+
+def test_disabled_reason_priority_covers_all_states(env) -> None:
+    db, channel = env
+    row = _seed_invitation(db, channel, "930000000000000001")
+
+    # 1) 可同意或进行中/已入群 -> 空串
+    assert group_invitations.invitation_disabled_reason(
+        row, can_edit=True, enabled=True, has_owner=True, online=True, supports_accept=True, can_accept=True
+    ) == ""
+    for st in ("querying", "accepting", "joined", "already_joined"):
+        row.status = st
+        assert group_invitations.invitation_disabled_reason(
+            row, can_edit=False, enabled=False, has_owner=False, online=False, supports_accept=False, can_accept=False
+        ) == ""
+
+    # 2) 只读优先于停用/离线
+    row.status = "pending"
+    assert group_invitations.invitation_disabled_reason(
+        row, can_edit=False, enabled=False, has_owner=False, online=False, supports_accept=False, can_accept=False
+    ) == "当前为只读权限，无操作权限"
+    # 3) 停用优先于离线
+    assert group_invitations.invitation_disabled_reason(
+        row, can_edit=True, enabled=False, has_owner=False, online=False, supports_accept=False, can_accept=False
+    ) == "微桥账号已停用"
+    # 4) 离线 / 未注册
+    assert group_invitations.invitation_disabled_reason(
+        row, can_edit=True, enabled=True, has_owner=True, online=False, supports_accept=False, can_accept=False
+    ) == "微桥设备当前离线，请恢复连接后再试"
+    # 5) 缺能力
+    assert group_invitations.invitation_disabled_reason(
+        row, can_edit=True, enabled=True, has_owner=True, online=True, supports_accept=False, can_accept=False
+    ) == "微桥版本暂不支持远程同意，请升级重连"
+    # 6) 已提交待核实（accepted / unknown）
+    row.status = "accepted"
+    row.request_submitted = True
+    assert group_invitations.invitation_disabled_reason(
+        row, can_edit=True, enabled=True, has_owner=True, online=True, supports_accept=True, can_accept=False
+    ) == "已发起同意，请点击刷新状态核实"
+    # 7) 受限
+    row.status = "restricted"
+    row.request_submitted = False
+    row.restriction_code = "GROUP_OWNER_CONFIRM"
+    row.error_message = None
+    assert group_invitations.invitation_disabled_reason(
+        row, can_edit=True, enabled=True, has_owner=True, online=True, supports_accept=True, can_accept=False
+    ) == "受限：GROUP_OWNER_CONFIRM"
+    row.error_message = "需群主确认"
+    assert group_invitations.invitation_disabled_reason(
+        row, can_edit=True, enabled=True, has_owner=True, online=True, supports_accept=True, can_accept=False
+    ) == "需群主确认"
+    # 8) 终态失败（含缓存超窗兜底）
+    row.status = "failed"
+    row.error_code = "MESSAGE_CONTEXT_NOT_FOUND"
+    row.error_message = None
+    assert group_invitations.invitation_disabled_reason(
+        row, can_edit=True, enabled=True, has_owner=True, online=True, supports_accept=True, can_accept=False
+    ) == "原消息已超出手机缓存窗口"
+
+
+def test_messages_center_group_invitation_card_redaction_and_version_sync(env) -> None:
+    from app.models.entities import Conversation, Message
+    from app.web.messages.routes import load_conversation_messages
+
+    db, channel = env
+    conv = Conversation(
+        tenant_id=channel.tenant_id,
+        bot_id=channel.bot_id,
+        channel_id=channel.id,
+        channel_type="wechat_webridge",
+        external_id="wxid_friend_msg_test",
+        title="老朋友",
+        chat_type="direct",
+    )
+    db.add(conv)
+    db.flush()
+
+    inv = _seed_invitation(db, channel, "930000000000000011")
+    xml_linked = (
+        "<msg><appmsg><title><![CDATA[邀请你加入群聊]]></title>"
+        "<des><![CDATA[老朋友邀请你加入测试群]]></des><type>5</type>"
+        f"<url><![CDATA[{INVITE_URL}]]></url></appmsg></msg>"
+    )
+    xml_untracked = (
+        "<msg><appmsg><title><![CDATA[邀请你加入群聊]]></title>"
+        "<des><![CDATA[历史未入库邀请]]></des><type>5</type>"
+        "<url><![CDATA[https://support.weixin.qq.com/cgi-bin/mmsupport-bin/addchatroombyinvite?ticket=HIST_SECRET_999]]></url></appmsg></msg>"
+    )
+    m_linked = Message(
+        tenant_id=channel.tenant_id,
+        conversation_id=conv.id,
+        direction="in",
+        sender_id="wxid_friend_msg_test",
+        sender_name="老朋友",
+        content=xml_linked,
+        message_type="link",
+        external_message_id="930000000000000011",
+        status="received",
+    )
+    m_untracked = Message(
+        tenant_id=channel.tenant_id,
+        conversation_id=conv.id,
+        direction="in",
+        sender_id="wxid_friend_msg_test",
+        sender_name="老朋友",
+        content=xml_untracked,
+        message_type="link",
+        external_message_id="930000000000000099",
+        status="received",
+    )
+    db.add_all([m_linked, m_untracked])
+    db.commit()
+
+    page = load_conversation_messages(db, conv.id, can_edit=True)
+    v_linked = page["views"][int(m_linked.id)]
+    assert v_linked["kind"] == "group_invitation"
+    assert "url" not in v_linked
+    assert "SECRET_TICKET_XYZ" not in json.dumps(v_linked, ensure_ascii=False)
+    assert v_linked["invitation"]["linked"] is True
+    assert v_linked["invitation"]["can_accept"] is True
+    assert v_linked["invitation"]["accept_url"] == f"/channels/{channel.id}/wechat-webridge/invitations/{inv.id}/accept"
+    version_before = v_linked["version"]
+
+    # 未入库历史邀请链接同样强制降级并脱敏
+    v_untracked = page["views"][int(m_untracked.id)]
+    assert v_untracked["kind"] == "group_invitation"
+    assert "url" not in v_untracked
+    assert "HIST_SECRET_999" not in json.dumps(v_untracked, ensure_ascii=False)
+    assert v_untracked["invitation"]["linked"] is False
+    assert v_untracked["invitation"]["status"] == "untracked"
+    assert v_untracked["invitation"]["can_accept"] is False
+
+    # 只读权限不可点并带中文原因
+    page_ro = load_conversation_messages(db, conv.id, can_edit=False)
+    assert page_ro["views"][int(m_linked.id)]["invitation"]["can_accept"] is False
+    assert page_ro["views"][int(m_linked.id)]["invitation"]["disabled_reason"] == "当前为只读权限，无操作权限"
+
+    # 状态变更后 view["version"] 必须变化，供消息中心 2.5s sync_ids 轮询原位刷新
+    inv.status = "joined"
+    inv.room_id = "777777@chatroom"
+    inv.room_name = "新同步群"
+    inv.membership_verified = True
+    room = Chatroom(
+        tenant_id=channel.tenant_id,
+        bot_id=channel.bot_id,
+        channel_id=channel.id,
+        external_id="777777@chatroom",
+        name="新同步群",
+        status="synced",
+        is_active=True,
+    )
+    db.add(room)
+    db.commit()
+
+    page_after = load_conversation_messages(db, conv.id, can_edit=True)
+    v_after = page_after["views"][int(m_linked.id)]
+    assert v_after["version"] != version_before
+    assert v_after["invitation"]["status"] == "joined"
+    assert v_after["invitation"]["chatroom_url"] == f"/channels/{channel.id}/chatrooms/{room.id}"
+
+
+def test_chatrooms_section_nav_and_zero_db_query_outside_chatrooms(provider_page_context) -> None:  # noqa: F811
+    from app.web.tenant_navigation import build_tenant_navigation
+
+    # 1) 单参数向后兼容与条件插入顺序
+    nav_default = build_tenant_navigation("/chatrooms")
+    assert [item["label"] for item in nav_default["section_nav_items"]] == ["群列表", "跨群聊天", "群插件批量管理"]
+
+    nav_with_inv = build_tenant_navigation("/chatrooms", show_group_invitations=True, pending_group_invitations=3)
+    labels = [item["label"] for item in nav_with_inv["section_nav_items"]]
+    assert labels == ["群列表", "入群邀请", "跨群聊天", "群插件批量管理"]
+    assert nav_with_inv["section_nav_items"][1]["badge"] == 3
+    assert nav_with_inv["section_nav_items"][1]["active"] is False
+
+    nav_on_inv = build_tenant_navigation("/chatrooms/invitations", show_group_invitations=False, pending_group_invitations=0)
+    assert nav_on_inv["section_nav_items"][1]["label"] == "入群邀请"
+    assert nav_on_inv["section_nav_items"][1]["active"] is True
+    assert nav_on_inv["section_nav_items"][1]["badge"] == 0
+
+    # 2) 非 /chatrooms 路径零额外查库
+    client, ids = provider_page_context
+    _login(client, "admin")
+    with (
+        patch.object(group_invitations, "has_webridge_channels") as mock_has,
+        patch.object(group_invitations, "pending_invitation_count") as mock_cnt,
+    ):
+        r_dash = client.get("/dashboard")
+        assert r_dash.status_code == 200
+        assert mock_has.call_count == 0
+        assert mock_cnt.call_count == 0

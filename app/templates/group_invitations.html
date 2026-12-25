@@ -111,6 +111,8 @@
               <span class="inv-reason">{{ reason_text }}</span>
               {% elif row.restriction_code %}
               <span class="inv-reason">{{ row.restriction_code }}</span>
+              {% elif not is_busy and not is_done and not (can_edit and row.can_accept) and row.disabled_reason and (can_edit and row.can_query) %}
+              <span class="inv-reason">{{ row.disabled_reason }}</span>
               {% endif %}
             </div>
           </td>
@@ -134,7 +136,7 @@
                 </a>
                 {% endif %}
                 {% if can_edit and row.can_query %}
-                <form method="post" action="/channels/{{ row.channel_id }}/wechat-webridge/invitations/{{ row.id }}/query" data-action-feedback>
+                <form method="post" action="/channels/{{ row.channel_id }}/wechat-webridge/invitations/{{ row.id }}/query" data-action-feedback data-refresh-on-error="1">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
                   <input type="hidden" name="return_to" value="{{ current_list_url }}" />
                   <button class="btn btn-small btn-secondary" type="submit" title="查询邀请详情与最新群状态">
@@ -144,7 +146,7 @@
                 </form>
                 {% endif %}
                 {% if can_edit and row.can_accept %}
-                <form method="post" action="/channels/{{ row.channel_id }}/wechat-webridge/invitations/{{ row.id }}/accept" data-action-feedback>
+                <form method="post" action="/channels/{{ row.channel_id }}/wechat-webridge/invitations/{{ row.id }}/accept" data-action-feedback data-refresh-on-error="1">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
                   <input type="hidden" name="return_to" value="{{ current_list_url }}" />
                   <button class="btn btn-small" type="submit">
@@ -154,7 +156,7 @@
                 </form>
                 {% endif %}
                 {% if not (row.chatroom_url or is_done or (can_edit and (row.can_query or row.can_accept))) %}
-                <span class="muted-text">-</span>
+                <span class="inv-disabled-reason">{{ row.disabled_reason or '暂不可操作' }}</span>
                 {% endif %}
               {% endif %}
             </div>
