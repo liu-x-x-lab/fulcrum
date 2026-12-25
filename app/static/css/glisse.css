@@ -605,7 +605,15 @@ input[type="checkbox"]:where(:not([role="switch"]):not(.app-nav-toggle)):focus-v
   .app-modal-card,
   .app-dialog-card,
   .app-toast,
-  .access-layout {
+  .access-layout,
+  .plugin-card,
+  .pp-card,
+  .directory-sync-monitor,
+  .wechat-thread,
+  .auth-panel,
+  .section-tabs,
+  .chatroom-tabs,
+  .gf-mode-list {
     background-color: var(--bg-cool) !important;
     background-image: none !important;
     -webkit-backdrop-filter: none !important;

@@ -13,7 +13,7 @@
   <a class="btn btn-secondary" href="/chatrooms?channel_id={{ channel.id }}"><span class="i i-users" aria-hidden="true"></span><span>群管理</span></a>
   {% endif %}
   {% if channel.channel_type == 'wechat_ipad' and can_manage_channel %}
-  <a class="btn" href="/channels/{{ channel.id }}/wechat-ipad/login-session"><span class="i i-refresh" aria-hidden="true"></span><span>重新登录</span></a>
+  <a class="btn btn-secondary" href="/channels/{{ channel.id }}/wechat-ipad/login-session"><span class="i i-refresh" aria-hidden="true"></span><span>重新登录</span></a>
   {% endif %}
   {% if can_manage_channel %}
   <button class="btn btn-secondary" type="button" data-modal-open="edit-channel-modal"><span class="i i-settings" aria-hidden="true"></span><span>账号设置</span></button>
@@ -42,7 +42,7 @@
       {% if can_manage_channel %}
       <form method="post" action="/channels/{{ channel.id }}/toggle">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-        <button class="btn" type="submit">{{ '停用账号' if channel.is_enabled else '启用账号' }}</button>
+        <button class="btn {{ 'btn-danger-soft' if channel.is_enabled else 'btn-secondary' }}" type="submit">{{ '停用账号' if channel.is_enabled else '启用账号' }}</button>
       </form>
       {% endif %}
     </div>

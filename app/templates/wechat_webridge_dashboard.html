@@ -6,9 +6,9 @@
 {% set inv_return_to = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
 <div class="hero-action-cluster">
   <a class="btn btn-secondary" href="/chatrooms/invitations?channel_id={{ channel.id }}&return_to={{ inv_return_to|urlencode }}"><span class="i i-mail" aria-hidden="true"></span><span>入群邀请</span>{% if pending_group_invitations|default(0) %}<span class="btn-count-badge" aria-label="待处理 {{ pending_group_invitations }} 条">{{ pending_group_invitations }}</span>{% endif %}</a>
-  {# 同步命令放在页头，随时可点；命令进入手机长轮询队列。 #}
+  {# 同步命令放在页头，随时可点；仅保留一个主按钮避免多主操作打架。 #}
   {% for cmd, label in [('friends_all','同步好友'),('official_accounts','同步公众号'),('groups_all','同步群组')] %}
-  <form method="post" action="/channels/{{ channel.id }}/wechat-webridge/command" data-action-feedback><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="command_name" value="{{ cmd }}" /><input type="hidden" name="args_json" value="{}" /><button class="btn" type="submit">{{ label }}</button></form>
+  <form method="post" action="/channels/{{ channel.id }}/wechat-webridge/command" data-action-feedback><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><input type="hidden" name="command_name" value="{{ cmd }}" /><input type="hidden" name="args_json" value="{}" /><button class="btn{% if cmd != 'groups_all' %} btn-secondary{% endif %}" type="submit">{{ label }}</button></form>
   {% endfor %}
 </div>
 {% endblock %}
@@ -21,12 +21,16 @@
     <div class="chip-row" aria-live="polite">
       <strong>iPhone</strong>
       <span class="chip {% if live.online %}chip-success{% else %}chip-muted{% endif %}" data-live="online">{{ '在线' if live.online else '离线' }}</span>
-      <span class="chip chip-outline" data-live="battery">电量 {{ (live.battery_percent ~ '%') if live.battery_percent is not none else '-' }}{% if live.battery_state %} · {{ live.battery_state }}{% endif %}</span>
-      <span class="chip chip-outline" data-live="memory">内存 {{ (live.memory_used_percent ~ '%') if live.memory_used_percent is not none else '-' }}</span>
-      <span class="chip {% if live.pending or live.running %}chip-success{% else %}chip-outline{% endif %}" data-live="backlog">积压 {{ live.pending }}{% if live.running %} · 执行中 {{ live.running }}{% endif %}</span>
+      <span class="page-meta" data-live="battery">电量 <strong>{{ (live.battery_percent ~ '%') if live.battery_percent is not none else '-' }}</strong>{% if live.battery_state %} · {{ live.battery_state }}{% endif %}</span>
+      <span class="meta-sep" aria-hidden="true">·</span>
+      <span class="page-meta" data-live="memory">内存 <strong>{{ (live.memory_used_percent ~ '%') if live.memory_used_percent is not none else '-' }}</strong></span>
+      <span class="meta-sep" aria-hidden="true">·</span>
+      <span class="{% if live.pending or live.running %}chip badge-warning{% else %}page-meta{% endif %}" data-live="backlog">积压 {{ live.pending }}{% if live.running %} · 执行中 {{ live.running }}{% endif %}</span>
+      <span class="meta-sep" aria-hidden="true">·</span>
       {# 消息延迟 = 手机抓到消息的时刻 - 消息产生时刻（最近 1 小时 p90）；偏高说明手机/微信侧在后台被限制。 #}
-      <span class="chip {% if live.lag_warn %}chip-success{% else %}chip-outline{% endif %}" data-live="lag" title="最近 1 小时消息上报延迟（90% 的消息不超过该秒数）">上报延迟 {{ (live.lag_p90 ~ ' 秒') if live.lag_p90 is not none else '-' }}</span>
-      <span class="chip chip-muted" data-live="seen">心跳 {{ live.last_seen_at|bj_time if live.last_seen_at else '-' }}</span>
+      <span class="{% if live.lag_warn %}chip badge-warning{% else %}page-meta{% endif %}" data-live="lag" title="最近 1 小时消息上报延迟（90% 的消息不超过该秒数）">上报延迟 {{ (live.lag_p90 ~ ' 秒') if live.lag_p90 is not none else '-' }}</span>
+      <span class="meta-sep" aria-hidden="true">·</span>
+      <span class="page-meta" data-live="seen">心跳 {{ live.last_seen_at|bj_time if live.last_seen_at else '-' }}</span>
     </div>
   </div>
   <details class="disclosure">
@@ -74,9 +78,11 @@
         set("battery", "电量 " + pct(d.battery_percent) + (d.battery_state ? " · " + d.battery_state : ""));
         set("memory", "内存 " + pct(d.memory_used_percent));
         set("backlog", "积压 " + d.pending + (d.running ? " · 执行中 " + d.running : ""));
+        const backlogNode = box.querySelector('[data-live="backlog"]');
+        if (backlogNode) backlogNode.className = (d.pending || d.running) ? "chip badge-warning" : "page-meta";
         set("lag", "上报延迟 " + (d.lag_p90 === null || d.lag_p90 === undefined ? "-" : d.lag_p90 + " 秒"));
         const lagNode = box.querySelector('[data-live="lag"]');
-        if (lagNode) lagNode.className = "chip " + (d.lag_warn ? "chip-success" : "chip-outline");
+        if (lagNode) lagNode.className = d.lag_warn ? "chip badge-warning" : "page-meta";
         set("seen", "心跳 " + (d.last_seen_at ? new Date(d.last_seen_at).toLocaleTimeString("zh-CN", { hour12: false }) : "-"));
       } catch (error) { /* 网络抖动不打扰操作人员 */ }
     };

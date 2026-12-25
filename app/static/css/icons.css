@@ -12,14 +12,22 @@
   mask: var(--i) center / contain no-repeat;
 }
 .i-lg { width: 1.5em; height: 1.5em; }
-.btn .i + span, .btn span + .i { margin-left: 6px; }
-.btn-icon {
-  min-width: 40px;
+.btn.btn-icon {
+  --btn-icon-size: 40px;
+  width: var(--btn-icon-size);
+  min-width: var(--btn-icon-size);
+  height: var(--btn-icon-size);
+  min-height: var(--btn-icon-size);
   padding: 0;
+  flex: 0 0 auto;
+  aspect-ratio: 1;
   border-radius: 50%;
   font-size: 16px;
 }
-.btn-icon.btn-small { min-width: 32px; font-size: 15px; }
+.btn.btn-icon.btn-small {
+  --btn-icon-size: 32px;
+  font-size: 15px;
+}
 .btn-icon .i { margin: 0; }
 /* 忙碌中的图标按钮:图标转圈(只有图标的按钮不换成"处理中…"文字) */
 @keyframes i-spin { to { transform: rotate(360deg); } }
@@ -109,3 +117,15 @@
 .i-bot { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Crect x=%224%22 y=%228%22 width=%2216%22 height=%2212%22 rx=%223%22/%3E%3Cpath d=%22M12 8V4M9 13h.01M15 13h.01M9 17h6%22/%3E%3C/svg%3E"); }
 .i-key { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Ccircle cx=%228%22 cy=%2215%22 r=%224%22/%3E%3Cpath d=%22m11 12 9-9M16 7l3 3%22/%3E%3C/svg%3E"); }
 .i-chevron-left { --i: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23000%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22m15 6-6 6 6 6%22/%3E%3C/svg%3E"); }
+
+/* icons.css 晚于 style.css 加载，触控圆形钮尺寸覆写放在此处避免被桌面默认 40px/32px 覆盖。 */
+@media (pointer: coarse), (max-width: 820px) {
+  .btn.btn-icon,
+  .compact-filter-actions .btn.btn-icon {
+    --btn-icon-size: 44px;
+  }
+
+  .btn.btn-icon.btn-small {
+    --btn-icon-size: 36px;
+  }
+}

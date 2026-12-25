@@ -8,7 +8,7 @@
 {% endblock %}
 {% block content %}
 {% if activation_code %}
-<section class="work-surface" style="border-color:#f0b429;">
+<section class="work-surface notice-card-warning">
   <div class="section-head">
     <div>
       <h2>一次性激活码</h2>
@@ -16,7 +16,7 @@
     <span class="section-meta">{{ format_time(activation_expires_at) }} 前有效</span>
   </div>
   <p class="muted-text">请立即安全交付给客户电脑。离开或刷新本页后，系统不会再次显示原文。</p>
-  <code style="display:block;padding:14px;border:1px solid #d8e5eb;background:#f7fafb;overflow-wrap:anywhere;word-break:break-all;">{{ activation_code }}</code>
+  <code class="code-block">{{ activation_code }}</code>
 </section>
 {% endif %}
 
@@ -62,7 +62,7 @@
     <div class="metric-item "><span>客户端版本</span><strong>{{ node.client_version or '-' }}</strong></div>
     <div class="metric-item metric-item-time "><span>最近心跳</span><strong class="stat-value stat-value-time">{{ format_time(node.last_heartbeat_at) if node.last_heartbeat_at else '-' }}</strong></div>
   </div>
-  <div class="table-scroll" style="margin-top:16px;">
+  <div class="table-scroll top-gap">
     <table class="table table-tight">
       <tbody>
         <tr><th>设备状态</th><td>{{ {'active':'已激活','pending':'待激活','disabled':'已停用'}.get(node.status, node.status) }}</td></tr>

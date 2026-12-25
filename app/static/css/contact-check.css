@@ -12,7 +12,7 @@
 .contact-check-result-heading h2 { margin: 0; }
 .contact-check-batch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0; }
 .contact-check-batch-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
-.contact-check-batch .btn, .contact-check-row-actions .btn { padding: 6px 9px; font-size: 13px; min-height: 34px; }
+.contact-check-batch .btn, .contact-check-row-actions .btn { padding: 0 11px; font-size: 13px; min-height: 32px; }
 .contact-check-table { table-layout: fixed; min-width: 760px; }
 .contact-check-table-actions { min-width: 1120px; }
 .contact-check-table th, .contact-check-table td { white-space: normal; overflow-wrap: anywhere; vertical-align: middle; }
@@ -22,7 +22,7 @@
 .contact-check-table .contact-check-actions-col { width: 264px; }
 .contact-check-table-actions th:nth-child(5) { width: 86px; }
 .contact-check-table input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--primary); cursor: pointer; }
-.contact-check-row-actions { display: flex; align-items: center; gap: 4px; }
+.contact-check-row-actions { display: flex; align-items: center; gap: 8px; }
 .contact-check-row-actions .btn { white-space: nowrap; flex: 0 0 auto; }
 .contact-check-row-note { display: block; margin-top: 6px; font-size: 12px; }
 .contact-check-changed { color: var(--primary); }

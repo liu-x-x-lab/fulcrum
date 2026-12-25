@@ -5,13 +5,13 @@
 <div class="chip-row">
   <span class="page-meta">共 <strong>{{ directory.summary.total }}</strong> 个群<span class="meta-sep">·</span>已启用 <strong>{{ directory.summary.enabled }}</strong>{% if directory.summary.pending %}<span class="meta-sep">·</span>待启用 <strong>{{ directory.summary.pending }}</strong>{% endif %}</span>
   {% include '_directory_sync.html' %}
-  <a class="btn btn-secondary" href="/chatrooms/plugin-scopes"><span class="i i-puzzle" aria-hidden="true"></span><span>群插件批量管理</span></a>
 </div>
 {% endblock %}
+{% block page_feedback %}{% include '_directory_sync_monitor.html' %}{% endblock %}
 {% block content %}
 <section class="work-surface">
-  <form method="get" action="/chatrooms" class="compact-filter-form" style="margin-bottom:12px;">
-    <label class="compact-filter-field"><span>搜索</span><input type="search" name="q" value="{{ directory.keyword }}" placeholder="群名称或备注" /></label>
+  <form method="get" action="/chatrooms" class="compact-filter-form">
+    <label class="compact-filter-field compact-filter-field-query"><span>搜索</span><input type="search" name="q" value="{{ directory.keyword }}" placeholder="群名称或备注" /></label>
     {% if channels|length > 1 %}
     <label class="compact-filter-field"><span>账号</span>
       <select name="channel_id">
@@ -73,8 +73,16 @@
   </div>
   {% include '_pager.html' %}
   {% else %}
-  <p class="muted-text">{{ '没有匹配的群。' if directory.keyword or directory.status or directory.channel_id else '还没有群。接入账号并同步后,群会出现在这里。' }}</p>
-  {% if not (directory.keyword or directory.status or directory.channel_id) %}<a class="btn" href="/channels"><span class="i i-plus" aria-hidden="true"></span><span>去接入账号</span></a>{% endif %}
+  <div class="empty-state">
+    <p>{{ '没有匹配的群。' if directory.keyword or directory.status or directory.channel_id else '还没有群。接入账号并同步后，群会出现在这里。' }}</p>
+    <div class="empty-state-actions">
+      {% if directory.keyword or directory.status or directory.channel_id %}
+      <a class="btn btn-secondary" href="/chatrooms">清除筛选</a>
+      {% else %}
+      <a class="btn" href="/channels"><span class="i i-plus" aria-hidden="true"></span><span>去接入账号</span></a>
+      {% endif %}
+    </div>
+  </div>
   {% endif %}
 </section>
 {% endblock %}

@@ -1,30 +1,51 @@
 {% extends 'base.html' %}
 {% block back %}<a class="page-back" href="{{ back_href }}" aria-label="返回好友列表" title="返回好友列表"><span class="i i-arrow-left" aria-hidden="true"></span></a>{% endblock %}
+{% block hero_actions %}
+<div class="chip-row">
+  <span class="page-meta">共 <strong>{{ paging.total|default(rows|length) }}</strong> 条申请</span>
+</div>
+{% endblock %}
 {% block content %}
 <section class="work-surface">
-  {% if channels|length > 1 %}<form method="get" class="compact-filter-form">
-    <label class="compact-filter-field">账号<select name="channel_id"><option value="0">全部</option>
-    {% for c in channels %}<option value="{{ c.id }}"{% if channel_id == c.id %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
-    </select></label><input type="hidden" name="return_to" value="{{ back_href }}"><button class="btn" type="submit">筛选</button>
-  </form>{% endif %}
+  {% if channels|length > 1 %}
+  <form method="get" action="/contacts/requests" class="compact-filter-form">
+    <label class="compact-filter-field"><span>账号</span>
+      <select name="channel_id">
+        <option value="0">全部</option>
+        {% for c in channels %}<option value="{{ c.id }}"{% if channel_id == c.id %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <input type="hidden" name="return_to" value="{{ back_href }}" />
+    <div class="compact-filter-actions">
+      <button class="btn btn-icon" type="submit" title="筛选" aria-label="筛选"><span class="i i-search" aria-hidden="true"></span></button>
+      {% if channel_id %}<a class="btn btn-secondary btn-icon" href="/contacts/requests?return_to={{ back_href|urlencode }}" title="清除筛选" aria-label="清除筛选"><span class="i i-x" aria-hidden="true"></span></a>{% endif %}
+    </div>
+  </form>
+  {% endif %}
   {% set ch_types = channel_types|default({}, true) %}
   {% set actions_map = accept_actions|default({}, true) %}
   {% set reasons_map = disabled_reasons|default({}, true) %}
-  {% if rows %}<div class="table-scroll"><table class="table"><thead><tr><th>申请人</th><th>账号</th><th>收到时间</th><th>状态</th><th>操作</th></tr></thead><tbody>
+  {% if rows %}<div class="table-scroll"><table class="table"><thead><tr><th>申请人</th><th>账号</th><th class="col-time">收到时间</th><th>状态</th><th class="col-action">操作</th></tr></thead><tbody>
     {% for r in rows %}
     {% set ch_type = ch_types.get(r.channel_id, 'wechat_ipad') %}
     {% set is_webridge = ch_type == 'wechat_webridge' %}
     {% set accept_url = actions_map.get(r.id) or ('/channels/' ~ r.channel_id ~ '/wechat-ipad/requests/' ~ r.id ~ '/accept') %}
     {% set disabled_reason = reasons_map.get(r.id, '') %}
+    {% set status_chip = 'chip-success' if r.status == 'confirmed' else 'badge-info' if r.status == 'submitted' else 'badge-warning' if r.status == 'unknown' else 'badge-error' if r.status in ('rejected', 'unavailable') else 'chip-outline' %}
     <tr><td>{{ r.nickname or r.applicant }}{% if r.nickname %}<div class="muted-text">{{ r.applicant }}</div>{% endif %}</td>
-      <td>{{ names[r.channel_id] }}</td><td>{{ r.received_at|bj_time }}</td><td>{{ labels[r.status] }}</td><td>
+      <td>{{ names[r.channel_id] }}</td><td class="col-time">{{ r.received_at|bj_time }}</td><td><span class="chip {{ status_chip }}">{{ labels[r.status] }}</span></td><td class="col-action"><div class="row-controls">
       {% if can_edit and r.status == 'pending' and r.channel_id in enabled %}
       <form method="post" action="{{ accept_url }}"{% if is_webridge %} data-action-feedback data-refresh-on-error="1"{% endif %}>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="return_to" value="{{ current_list_url }}">
       <button class="btn btn-small" type="submit">接受申请</button></form>
-      {% elif r.status in ('submitted', 'unknown', 'confirmed') %}<a href="/channels/{{ r.channel_id }}/{{ 'wechat-webridge' if is_webridge else 'wechat-ipad' }}?tab=contacts">查看好友</a>
-      {% elif disabled_reason %}<span class="inv-disabled-reason">{{ disabled_reason }}</span>{% endif %}</td></tr>{% endfor %}
+      {% elif r.status in ('submitted', 'unknown', 'confirmed') %}<a class="btn btn-small btn-secondary" href="/channels/{{ r.channel_id }}/{{ 'wechat-webridge' if is_webridge else 'wechat-ipad' }}?tab=contacts">查看好友</a>
+      {% elif disabled_reason %}<span class="inv-disabled-reason">{{ disabled_reason }}</span>{% endif %}</div></td></tr>{% endfor %}
   </tbody></table></div>{% include '_pager.html' %}
-  {% else %}<p class="muted-text">暂无好友申请。</p>{% endif %}
+  {% else %}
+  <div class="empty-state">
+    <p>{{ '当前筛选条件下暂无好友申请。' if channel_id else '暂无好友申请。' }}</p>
+    {% if channel_id %}<div class="empty-state-actions"><a class="btn btn-secondary" href="/contacts/requests?return_to={{ back_href|urlencode }}">清除筛选</a></div>{% endif %}
+  </div>
+  {% endif %}
 </section>
 {% endblock %}

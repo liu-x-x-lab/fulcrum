@@ -1,16 +1,25 @@
 /* 字体与 Glisse Liquid Glass 令牌/光学原语统一前置引入，保证全站深浅双模与排版基线一致。 */
 @import url("./fonts.css");
-@import url("./glisse.css?v=20261201b");
+@import url("./glisse.css?v=20261225c");
 
 :root {
-  /* 字号、版心与留白节奏令牌（色彩、玻璃材质与阴影由 glisse.css 统一维护深浅双模）。 */
+  /* 字号、版心与 4px 基准留白节奏令牌（色彩、玻璃材质与阴影由 glisse.css 统一维护深浅双模）。 */
   --text-heading: 17px;
   --text-body: 14px;
   --text-sm: 13px;
   --content-width: 1600px;
-  --space-section: 20px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-tight: 8px;
+  --space-control: 12px;
   --space-block: 16px;
-  --space-tight: 16px;
+  --space-section: 20px;
+  --surface-padding: 20px;
 }
 
 * {
@@ -531,7 +540,7 @@ code {
 .topbar-actions {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 
@@ -545,12 +554,12 @@ code {
   position: relative;
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 3px;
-  margin: 0 0 18px;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-4);
   padding: 4px;
   background: var(--lg-segment-track);
   border: 0.5px solid var(--lg-edge);
-  border-radius: 999px;
+  border-radius: 20px;
   -webkit-backdrop-filter: blur(12px) saturate(1.5);
   backdrop-filter: blur(12px) saturate(1.5);
   box-shadow: inset 0 1px 2px var(--lg-field-inner);
@@ -559,6 +568,9 @@ code {
 .section-tab {
   position: relative;
   z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 6px 16px;
   color: var(--text-soft);
   text-decoration: none;
@@ -617,7 +629,7 @@ code {
 /* 编辑器和工具面板复用同一表面，内部小节不再生成阴影与嵌套卡片。 */
 .work-surface,
 .panel {
-  margin-bottom: var(--space-block);
+  margin-bottom: var(--space-section);
   padding: 20px;
   background: var(--surface);
   -webkit-backdrop-filter: blur(18px) saturate(1.45);
@@ -625,6 +637,11 @@ code {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
+}
+
+.work-surface:last-child,
+.panel:last-child {
+  margin-bottom: 0;
 }
 
 .work-surface .work-surface,
@@ -638,11 +655,6 @@ code {
   border: 0;
   border-radius: 0;
   box-shadow: none;
-}
-
-.work-surface + .work-surface,
-.panel + .panel {
-  margin-top: var(--space-block);
 }
 
 .section-head,
@@ -691,7 +703,15 @@ code {
 }
 
 .top-gap {
-  margin-top: var(--space-tight);
+  margin-top: var(--space-control);
+}
+
+.bottom-gap {
+  margin-bottom: var(--space-control);
+}
+
+.toolbar .section-tabs {
+  margin-bottom: 0;
 }
 
 .notice-card,
@@ -732,13 +752,14 @@ code {
   background: var(--danger-soft);
 }
 
-/* Glisse 胶囊按钮：主操作采用品牌实色玻璃，次要操作采用 Field Glass，危险操作采用红透玻璃。 */
+/* Glisse 胶囊按钮：主操作采用品牌实色玻璃，次要操作采用 Field Glass，危险操作采用高对比实红。 */
 .btn {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  flex-shrink: 0;
+  gap: 6px;
   min-height: 40px;
   padding: 0 18px;
   color: #ffffff;
@@ -752,6 +773,8 @@ code {
   cursor: pointer;
   font-size: var(--text-body);
   font-weight: 560;
+  line-height: 1.2;
+  white-space: nowrap;
   text-decoration: none;
   --lg-press-stretch: none;
   transition: color 160ms var(--ease-out), background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
@@ -803,18 +826,35 @@ code {
 
 .btn-danger {
   color: #ffffff;
-  background: color-mix(in srgb, var(--lg-destructive) 88%, transparent);
+  background: #c9243b;
   border-color: color-mix(in srgb, #ffffff 18%, transparent);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.28),
-    0 6px 18px -4px color-mix(in srgb, var(--lg-destructive) 36%, transparent);
+    0 6px 18px -4px rgb(201 36 59 / 0.36);
 }
 
 .btn-danger:hover {
-  background: color-mix(in srgb, var(--lg-destructive) 80%, #ffffff);
+  background: #b51f34;
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.32),
-    0 8px 22px -4px color-mix(in srgb, var(--lg-destructive) 42%, transparent);
+    0 8px 22px -4px rgb(201 36 59 / 0.42);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .btn-danger {
+    background: #d92d44;
+  }
+  :root:not([data-theme="light"]) .btn-danger:hover {
+    background: #c9243b;
+  }
+}
+
+:root[data-theme="dark"] .btn-danger {
+  background: #d92d44;
+}
+
+:root[data-theme="dark"] .btn-danger:hover {
+  background: #c9243b;
 }
 
 /* 次要的风险操作(如删除):红字浅红透玻璃,不抢主操作的视线,悬停才加深。 */
@@ -827,14 +867,15 @@ code {
 
 .btn-danger-soft:hover {
   color: #ffffff;
-  background: color-mix(in srgb, var(--lg-destructive) 86%, transparent);
+  background: #c9243b;
   border-color: transparent;
-  box-shadow: 0 6px 16px -4px color-mix(in srgb, var(--lg-destructive) 32%, transparent);
+  box-shadow: 0 6px 16px -4px rgb(201 36 59 / 0.32);
 }
 
 .btn-small {
   min-height: 32px;
-  padding: 0 13px;
+  padding: 0 12px;
+  gap: 5px;
   font-size: var(--text-sm);
   border-radius: 999px;
 }
@@ -853,6 +894,7 @@ code {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   min-height: 24px;
   padding: 2px 9px;
   color: var(--secondary-text);
@@ -862,13 +904,14 @@ code {
   font-size: 12px;
   font-weight: 560;
   line-height: 1.25;
+  white-space: nowrap;
 }
 
-.chip-outline,
-.btn-ghost {
+.chip-outline {
   color: var(--text-soft);
-  background: var(--lg-field-glass);
+  background: var(--surface-soft);
   border-color: var(--border);
+  border-radius: 8px;
 }
 
 .chip-muted {
@@ -880,11 +923,16 @@ code {
 .chip-success,
 .badge-running,
 .badge-healthy,
-.badge-enabled,
-.badge-info {
+.badge-enabled {
   color: var(--success);
   background: var(--success-soft);
   border-color: color-mix(in srgb, var(--success) 22%, transparent);
+}
+
+.badge-info {
+  color: var(--info);
+  background: var(--info-soft);
+  border-color: color-mix(in srgb, var(--info) 24%, transparent);
 }
 
 .badge-warning {
@@ -3428,7 +3476,7 @@ img.ai-provider-symbol {
 .login-network-segment input:checked + span {
   color: var(--primary-strong);
   background: var(--primary-soft);
-  border-color: #c5c8f4;
+  border-color: color-mix(in srgb, var(--primary) 38%, transparent);
 }
 
 .login-network-segment input:checked + span small {
@@ -3597,10 +3645,10 @@ img.ai-provider-symbol {
   gap: 12px;
   align-items: center;
   padding: 14px;
-  border: 1px solid var(--line-subtle, rgba(148, 163, 184, .24));
+  border: 1px solid var(--border);
   border-radius: 14px;
-  background: var(--surface-raised, rgba(255, 255, 255, .72));
-  box-shadow: var(--shadow-soft, 0 8px 24px rgba(15, 23, 42, .06));
+  background: var(--surface-soft);
+  box-shadow: var(--shadow-soft);
 }
 
 .profile-card h3 {
@@ -3620,8 +3668,8 @@ img.ai-provider-symbol {
   place-items: center;
   overflow: hidden;
   border-radius: 14px;
-  color: var(--accent-strong, #1e40af);
-  background: var(--accent-soft, #dbeafe);
+  color: var(--primary);
+  background: var(--primary-soft);
   font-weight: 700;
 }
 
@@ -3821,6 +3869,14 @@ img.ai-provider-symbol {
   gap: 10px 12px;
 }
 
+/* 裸放在业务卡片顶部的筛选栏自动保持下边距与分隔线，免去各模板重复写内联 style。 */
+.work-surface > .compact-filter-form,
+.page-section > .compact-filter-form {
+  margin: 0 0 var(--space-4);
+  padding: 0 0 var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
 .compact-filter-field {
   display: grid;
   flex: 0 1 168px;
@@ -3844,7 +3900,7 @@ img.ai-provider-symbol {
   color: var(--text);
   background: var(--surface-soft);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   font-size: var(--text-sm);
   transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
 }
@@ -3871,7 +3927,13 @@ img.ai-provider-symbol {
 
 .compact-filter-actions .btn {
   min-height: 36px;
-  padding: 0 13px;
+  padding: 0 14px;
+  font-size: var(--text-sm);
+}
+
+.compact-filter-actions .btn.btn-icon {
+  --btn-icon-size: 36px;
+  padding: 0;
 }
 
 .form-actions,
@@ -3894,7 +3956,7 @@ img.ai-provider-symbol {
 }
 
 .empty-state {
-  padding: 32px 18px;
+  padding: var(--space-8) 18px;
   color: var(--muted);
   text-align: center;
 }
@@ -3903,6 +3965,22 @@ img.ai-provider-symbol {
   display: block;
   margin-bottom: 4px;
   color: var(--text);
+}
+
+.empty-state p {
+  margin: 0 0 var(--space-3);
+}
+
+.empty-state p:last-child {
+  margin-bottom: 0;
+}
+
+.empty-state-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 
 .event-list,
@@ -4004,10 +4082,17 @@ img.ai-provider-symbol {
   outline-offset: 2px;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 820px) {
   .list-pagination-jump input[type="number"] {
     min-height: 44px;
     font-size: 16px;
+  }
+}
+
+@media (max-width: 560px) {
+  .list-pagination-jump {
+    width: 100%;
+    flex-wrap: nowrap;
   }
 }
 
@@ -4730,7 +4815,7 @@ img.ai-provider-symbol {
 .wechat-ipad-profile-option.is-active {
   color: var(--primary-strong);
   background: var(--primary-soft);
-  border-color: #c5c8f4;
+  border-color: color-mix(in srgb, var(--primary) 38%, transparent);
 }
 
 .log-tab-row {
@@ -7087,7 +7172,9 @@ img.ai-provider-symbol {
   .form-grid input:where(:not([type="checkbox"]):not([type="radio"])),
   .form-grid select,
   .compact-filter-field input:where(:not([type="checkbox"]):not([type="radio"])),
-  .compact-filter-field select {
+  .compact-filter-field select,
+  .compact-filter-field .ui-select-trigger,
+  .ui-select-trigger {
     min-height: 44px;
   }
 
@@ -7095,6 +7182,8 @@ img.ai-provider-symbol {
   .app-nav-trigger,
   .app-modal-close {
     min-width: 44px;
+    min-height: 44px;
+    height: 44px;
   }
 }
 
@@ -7626,8 +7715,8 @@ select.ui-select-native {
   font-size: 13px;
 }
 
-@media (max-width: 1100px) {
-  .ui-select-trigger {
+@media (pointer: coarse), (max-width: 820px) {
+  .compact-filter-field .ui-select-trigger {
     min-height: 44px;
   }
 }
@@ -7658,9 +7747,9 @@ select.ui-select-native {
 .log-field em { font-style: normal; color: var(--muted); margin-right: 4px; }
 .log-source { margin-left: auto; font-size: 11px; color: var(--muted); }
 .log-warning { border-left-color: var(--warning); background: var(--warning-soft); }
-.log-warning .log-level { background: var(--warning); color: #fff; }
+.log-warning .log-level { background: var(--warning-soft); color: var(--warning); border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent); }
 .log-error, .log-critical { border-left-color: var(--danger); background: var(--danger-soft); }
-.log-error .log-level, .log-critical .log-level { background: var(--danger); color: #fff; }
+.log-error .log-level, .log-critical .log-level { background: var(--danger-soft); color: var(--danger); border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent); }
 .log-error .log-title, .log-critical .log-title { color: var(--danger); }
 .log-raw {
   margin: 0; padding: 10px 14px; overflow-x: auto; max-height: 320px; overflow-y: auto;
@@ -10009,6 +10098,16 @@ details.disclosure > summary:hover::after {
   background-color: var(--info);
 }
 
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .app-toast-success .app-toast-icon { background-color: #16a34a; }
+  :root:not([data-theme="light"]) .app-toast-danger .app-toast-icon { background-color: #dc2626; }
+  :root:not([data-theme="light"]) .app-toast-info .app-toast-icon { background-color: #2563eb; }
+}
+
+:root[data-theme="dark"] .app-toast-success .app-toast-icon { background-color: #16a34a; }
+:root[data-theme="dark"] .app-toast-danger .app-toast-icon { background-color: #dc2626; }
+:root[data-theme="dark"] .app-toast-info .app-toast-icon { background-color: #2563eb; }
+
 /* 提交中或只读禁用态：开关视觉降饱和并给出明确光标语义。 */
 .ui-switch.is-busy {
   opacity: 0.6;
@@ -10800,6 +10899,15 @@ html.has-lightbox {
   justify-content: center;
 }
 
+@media (pointer: coarse), (max-width: 820px) {
+  .row-controls .btn-small:not(.btn-icon) {
+    height: auto;
+    min-height: 40px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+}
+
 /* 插件配置表单(清单 v2 声明的字段):必填标记、字段说明 */
 .field-required {
   margin-left: 4px;
@@ -11446,15 +11554,6 @@ html.has-lightbox {
   margin: 0;
 }
 
-/* 竖向小卡片底栏的图标操作钮在窄屏保持正圆比例，避免被触控 min-height:44px 拉伸为竖椭圆。 */
-.contact-card .compact-card-actions .btn-icon {
-  width: 34px;
-  min-width: 34px;
-  height: 34px;
-  min-height: 34px;
-  padding: 0;
-}
-
 @media (max-width: 560px) {
   .compact-card-grid:not(.contact-card-grid):not(.points-card-grid) {
     grid-template-columns: minmax(0, 1fr);
@@ -11649,14 +11748,6 @@ html.has-lightbox {
   flex: 0 0 auto;
   gap: 6px;
   margin-left: auto;
-}
-
-.plugin-card-actions .btn-icon {
-  width: 30px;
-  min-width: 30px;
-  height: 30px;
-  min-height: 30px;
-  padding: 0;
 }
 
 /* 企业插件宽屏支持 6 列 / 5 列 / 4 列 / 3 列 / 2 列 / 1 列平滑递进；平台卡片因含状态开关与多操作适当宽松一档。 */
@@ -12621,16 +12712,29 @@ textarea.tr-input {
 }
 
 /* ============================================================
-   微桥入群邀请收件箱与入口计数徽章
+   通用语义代码块与计数徽章、微桥入群邀请收件箱
    ============================================================ */
+.code-block {
+  display: block;
+  margin: 0;
+  padding: 12px 14px;
+  color: var(--text);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: "Consolas", "SFMono-Regular", monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
 .btn-count-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  margin-left: 6px;
-  padding: 0 6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
   color: #ffffff;
   background: var(--lg-fill);
   border-radius: 999px;
@@ -12638,6 +12742,11 @@ textarea.tr-input {
   font-weight: 640;
   font-variant-numeric: tabular-nums;
   line-height: 1;
+}
+
+.btn:not(.btn-secondary):not(.btn-ghost):not(.btn-danger-soft) .btn-count-badge {
+  color: #ffffff;
+  background: rgb(255 255 255 / 0.24);
 }
 
 .inv-toolbar {
@@ -12737,28 +12846,6 @@ textarea.tr-input {
     flex-wrap: wrap;
     justify-content: flex-start;
   }
-
-  .inv-table .row-controls .btn-small {
-    min-height: 36px;
-    height: auto;
-    padding-top: 6px;
-    padding-bottom: 6px;
-  }
-}
-
-/* 二级 Tab 计数徽章与收件箱不可操作原因 */
-.section-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.section-tab .btn-count-badge {
-  min-width: 18px;
-  height: 18px;
-  margin-left: 5px;
-  padding: 0 5px;
-  font-size: 11px;
 }
 
 .inv-disabled-reason {
@@ -12844,9 +12931,8 @@ textarea.tr-input {
 }
 
 .msg-inv-actions .btn-small {
-  min-height: 30px;
-  height: auto;
-  padding: 5px 10px;
+  min-height: 32px;
+  padding: 0 11px;
   font-size: 12.5px;
 }
 
@@ -12888,9 +12974,5 @@ textarea.tr-input {
 
   .msg-inv-card {
     width: 100%;
-  }
-
-  .msg-inv-actions .btn-small {
-    min-height: 36px;
   }
 }

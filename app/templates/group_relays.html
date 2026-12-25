@@ -3,8 +3,8 @@
 {% block hero_actions %}
 <div class="chip-row">
   <span class="page-meta">共 <strong>{{ rooms|length }}</strong> 个跨群房间</span>
-  {% if can_edit %}
-  <a class="btn" href="/chatrooms/relays?new=1"><span class="i i-plus" aria-hidden="true"></span><span>新建跨群房间</span></a>
+  {% if can_edit and not creating_new %}
+  <a class="btn" href="/chatrooms/relays?new=1#relay-editor"><span class="i i-plus" aria-hidden="true"></span><span>新建跨群房间</span></a>
   {% endif %}
 </div>
 {% endblock %}
@@ -12,7 +12,7 @@
 {% block content %}
 <section class="work-surface">
   {% if form_error %}
-  <div class="notice-card notice-card-danger" style="margin-bottom:14px;">{{ form_error }}</div>
+  <div class="notice-card notice-card-danger bottom-gap">{{ form_error }}</div>
   {% endif %}
 
   <div class="relay-workbench{% if not rooms %} relay-workbench-single{% endif %}">
@@ -21,7 +21,7 @@
       {% for room in rooms %}
       {% set is_current = (not creating_new and active_room and active_room.id == room.id) %}
       <div class="relay-rail-item{% if is_current %} is-active{% endif %}{% if not room.is_enabled %} is-paused{% endif %}">
-        <a class="relay-rail-link" href="/chatrooms/relays?room_id={{ room.id }}"{% if is_current %} aria-current="page"{% endif %}>
+        <a class="relay-rail-link" href="/chatrooms/relays?room_id={{ room.id }}#relay-editor"{% if is_current %} aria-current="page"{% endif %}>
           <div class="relay-rail-title-row">
             <strong title="{{ room.name }}">{{ room.name }}</strong>
             <span class="relay-rail-meta">{{ room.member_count }} 个群</span>
@@ -43,7 +43,7 @@
     </aside>
     {% endif %}
 
-    <div class="relay-panel">
+    <div class="relay-panel" id="relay-editor">
       <header class="relay-panel-head">
         <div>
           <h2>{{ '新建跨群房间' if creating_new else active_room.name }}</h2>
@@ -55,7 +55,7 @@
           {% if can_edit %}
           <form method="post" action="/chatrooms/relays/{{ active_room.id }}/delete" data-confirm-mode="confirm" data-confirm-tone="danger" data-confirm-title="删除跨群房间「{{ active_room.name }}」?" data-confirm-message="删除后该房间的跨群转发会立即停止，历史转发记录也会一并清除，不会影响各群原有聊天记录。" data-confirm-confirm-text="删除">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-            <button class="btn btn-secondary btn-small tr-danger" type="submit">删除房间</button>
+            <button class="btn btn-small btn-danger-soft" type="submit">删除房间</button>
           </form>
           {% endif %}
         </div>
@@ -79,7 +79,7 @@
             </label>
           </div>
 
-          <div class="gf-switch-list" style="margin-top:14px;">
+          <div class="gf-switch-list top-gap">
             <label class="gf-row config-switch">
               <span class="gf-row-label">不跨群触发指令<small class="field-hint">跳过命令前缀（/ # !）、@机器人及命中群功能/插件的消息，仅在源群本地执行。</small></span>
               <span class="ui-switch ui-switch-small">
@@ -206,14 +206,14 @@
                 </td>
                 <td class="col-compact">{{ rec.type_label }}</td>
                 <td class="relay-record-summary" title="{{ rec.error_message or rec.summary }}">{{ rec.summary }}{% if rec.error_message %}<div class="muted-text">{{ rec.error_message }}</div>{% endif %}</td>
-                <td class="col-compact"><span class="chip {{ rec.status_class }}" style="white-space:nowrap;font-variant-numeric:tabular-nums;">{{ rec.status_label }} {{ rec.queued_count }}/{{ rec.target_count }}</span></td>
+                <td class="col-compact"><span class="chip {{ rec.status_class }}">{{ rec.status_label }} {{ rec.queued_count }}/{{ rec.target_count }}</span></td>
               </tr>
               {% endfor %}
             </tbody>
           </table>
         </div>
         {% else %}
-        <p class="muted-text" style="margin:0;">暂无跨群转发记录。开启房间并在任一成员群发送普通消息后，转发流水会显示在这里。</p>
+        <p class="muted-text">暂无跨群转发记录。开启房间并在任一成员群发送普通消息后，转发流水会显示在这里。</p>
         {% endif %}
       </div>
       {% endif %}

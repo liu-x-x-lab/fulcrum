@@ -12,7 +12,7 @@
 <div class="hero-action-cluster">
   {# 会话类型切换:全部 / 群聊 / 私聊 / 公众号。公众号单独成类,不再混在私聊里。 #}
   <nav class="msg-kind-tabs" aria-label="会话类型">
-    {% for tab in kind_tabs %}<a class="msg-kind-tab{% if tab.active %} active{% endif %}" href="{{ tab.href }}{% if return_to %}{{ '&' if '?' in tab.href else '?' }}return_to={{ return_to|urlencode }}{% endif %}"{% if tab.active %} aria-current="page"{% endif %} title="{{ tab.label }}"><span class="i i-{{ tab.icon }}" aria-hidden="true"></span><span>{{ tab.label }}</span></a>{% endfor %}
+    {% for tab in kind_tabs %}<a class="msg-kind-tab{% if tab.active %} active{% endif %}" href="{{ tab.href }}{% if return_to %}{{ '&' if '?' in tab.href else '?' }}return_to={{ return_to|urlencode }}{% endif %}"{% if tab.active %} aria-current="page"{% endif %} title="{{ tab.label }}" aria-label="{{ tab.label }}"><span class="i i-{{ tab.icon }}" aria-hidden="true"></span><span>{{ tab.label }}</span></a>{% endfor %}
   </nav>
   {% if selected_conversation_id %}
   <span id="message-count-status" role="status"></span>

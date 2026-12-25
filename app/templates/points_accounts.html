@@ -8,16 +8,16 @@
 {% endblock %}
 {% block content %}
 <section class="work-surface">
-  <form method="get" action="/points" class="form-grid points-filter" style="grid-template-columns:minmax(0,260px) minmax(0,260px) auto;align-items:end;margin-bottom:16px;">
-    <label><span>群</span>
+  <form method="get" action="/points" class="compact-filter-form points-filter">
+    <label class="compact-filter-field"><span>群</span>
       <select name="group_id" onchange="this.form.submit()">
         {% for item in groups %}<option value="{{ item.id }}" {% if directory.group_id == item.id %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
       </select>
     </label>
-    <label><span>搜索成员</span><input type="search" name="q" value="{{ directory.keyword }}" placeholder="昵称、群昵称或微信号" /></label>
-    <div class="form-actions-inline">
+    <label class="compact-filter-field compact-filter-field-query"><span>搜索成员</span><input type="search" name="q" value="{{ directory.keyword }}" placeholder="昵称、群昵称或微信号" /></label>
+    <div class="compact-filter-actions">
       <button class="btn btn-icon" type="submit" title="搜索" aria-label="搜索"><span class="i i-search" aria-hidden="true"></span></button>
-      {% if directory.keyword %}<a class="btn btn-ghost btn-icon" href="/points?group_id={{ directory.group_id|urlencode }}" title="清除" aria-label="清除"><span class="i i-x" aria-hidden="true"></span></a>{% endif %}
+      {% if directory.keyword %}<a class="btn btn-secondary btn-icon" href="/points?group_id={{ directory.group_id|urlencode }}" title="清除" aria-label="清除"><span class="i i-x" aria-hidden="true"></span></a>{% endif %}
     </div>
   </form>
 

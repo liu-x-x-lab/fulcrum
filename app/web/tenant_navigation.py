@@ -31,15 +31,12 @@ def build_tenant_navigation(
 
     normalized_path = str(path or "/").strip() or "/"
     in_chatroom_page = bool(_CHATROOM_PATH.match(normalized_path))
-    # 主导航只放日常运营要用的几项:群、好友、消息、朋友圈是核心资产,各自只有一个入口。
+    # 主导航保留 6 项高频入口，中低频入口收纳至顶栏「更多」菜单，避免窄桌面溢出。
     primary_nav_items = [
         _item("总览", "/dashboard", normalized_path, ("/dashboard",)),
         {"label": "群管理", "href": "/chatrooms", "active": in_chatroom_page or _is_active(normalized_path, ("/chatrooms",))},
         _item("好友", "/contacts", normalized_path, ("/contacts",)),
         _item("消息", "/messages", normalized_path, ("/messages",)),
-        _item("媒体库", "/media", normalized_path, ("/media",)),
-        _item("朋友圈", "/moments", normalized_path, ("/moments",)),
-        _item("积分", "/points", normalized_path, ("/points",)),
         _item("插件", "/plugins", normalized_path, ("/plugins", "/plugin-admin")),
         {
             "label": "账号接入",
@@ -47,6 +44,12 @@ def build_tenant_navigation(
             "active": not in_chatroom_page and _is_active(normalized_path, ("/channels", "/provider-nodes")),
         },
     ]
+    secondary_nav_items = [
+        _item("媒体库", "/media", normalized_path, ("/media",)),
+        _item("朋友圈", "/moments", normalized_path, ("/moments",)),
+        _item("积分", "/points", normalized_path, ("/points",)),
+    ]
+    secondary_nav_active = any(bool(item.get("active")) for item in secondary_nav_items)
     # 低频入口收进右上角账号菜单,避免主导航堆满。
     account_nav_items = [
         _item("AI 助手", "/tenant/ai", normalized_path, ("/tenant/ai",)),
@@ -95,10 +98,10 @@ def build_tenant_navigation(
         ]
 
     return {
-        "nav_items": primary_nav_items,
+        "nav_items": [*primary_nav_items, *secondary_nav_items],
         "account_nav_items": account_nav_items,
         "primary_nav_items": primary_nav_items,
-        "secondary_nav_items": [],
-        "secondary_nav_active": False,
+        "secondary_nav_items": secondary_nav_items,
+        "secondary_nav_active": secondary_nav_active,
         "section_nav_items": section_nav_items,
     }

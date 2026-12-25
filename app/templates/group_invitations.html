@@ -45,7 +45,7 @@
         </select>
       </label>
       <div class="compact-filter-actions">
-        <button class="btn btn-icon" type="submit" title="筛选" aria-label="筛选"><span class="i i-filter" aria-hidden="true"></span></button>
+        <button class="btn btn-icon" type="submit" title="筛选" aria-label="筛选"><span class="i i-search" aria-hidden="true"></span></button>
         {% if cur_channel_id or cur_status %}
         <a class="btn btn-secondary btn-icon" href="/chatrooms/invitations{% if back_href and back_href != '/chatrooms' %}?return_to={{ back_href|urlencode }}{% endif %}" title="清除筛选" aria-label="清除筛选"><span class="i i-x" aria-hidden="true"></span></a>
         {% endif %}
@@ -170,10 +170,10 @@
   {% include '_pager.html' %}
   {% endif %}
   {% else %}
-  <div class="inv-empty">
-    <p class="muted-text">{{ '当前筛选条件下没有入群邀请。' if (cur_channel_id or cur_status) else '暂无入群邀请。微桥在线账号收到私聊群邀请后，会出现在这里。' }}</p>
+  <div class="empty-state">
+    <p>{{ '当前筛选条件下没有入群邀请。' if (cur_channel_id or cur_status) else '暂无入群邀请。微桥在线账号收到私聊群邀请后，会出现在这里。' }}</p>
     {% if cur_channel_id or cur_status %}
-    <a class="btn btn-secondary" href="/chatrooms/invitations{% if back_href and back_href != '/chatrooms' %}?return_to={{ back_href|urlencode }}{% endif %}">清除筛选</a>
+    <div class="empty-state-actions"><a class="btn btn-secondary" href="/chatrooms/invitations{% if back_href and back_href != '/chatrooms' %}?return_to={{ back_href|urlencode }}{% endif %}">清除筛选</a></div>
     {% endif %}
   </div>
   {% endif %}

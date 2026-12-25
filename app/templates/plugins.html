@@ -20,8 +20,9 @@
     <select name="category" aria-label="分类">{% for value, label in plugin_filter_options.categories %}<option value="{{ value }}" {% if plugin_filters.category == value %}selected{% endif %}>{{ label if value else '全部分类' }}</option>{% endfor %}</select>
     <select name="execution_state" aria-label="执行能力">{% for value, label in plugin_filter_options.execution_states %}<option value="{{ value }}" {% if plugin_filters.execution_state == value %}selected{% endif %}>{{ label if value else '全部执行能力' }}</option>{% endfor %}</select>
     <select name="manifest_state" aria-label="清单状态">{% for value, label in plugin_filter_options.manifest_states %}<option value="{{ value }}" {% if plugin_filters.manifest_state == value %}selected{% endif %}>{{ label if value else '全部清单状态' }}</option>{% endfor %}</select>
-    <button class="btn btn-icon" type="submit" title="筛选" aria-label="筛选"><span class="i i-filter" aria-hidden="true"></span></button>
-    <a class="btn btn-secondary btn-icon" href="/plugins" title="清除筛选" aria-label="清除筛选"><span class="i i-x" aria-hidden="true"></span></a>
+    {% set has_plugin_filters = plugin_filters.q or plugin_filters.plugin_type or plugin_filters.category or plugin_filters.execution_state or plugin_filters.manifest_state %}
+    <button class="btn btn-icon" type="submit" title="筛选" aria-label="筛选"><span class="i i-search" aria-hidden="true"></span></button>
+    {% if has_plugin_filters %}<a class="btn btn-secondary btn-icon" href="/plugins" title="清除筛选" aria-label="清除筛选"><span class="i i-x" aria-hidden="true"></span></a>{% endif %}
     <span class="plugin-filter-count">{{ filtered_plugin_count }} / {{ total_plugin_count }}</span>
   </form>
 
@@ -60,9 +61,12 @@
     {% endfor %}
   </div>
   {% else %}
-  <div class="notice-card">
+  <div class="empty-state">
     <strong>没有符合条件的插件</strong>
     <p>可以清除筛选条件，或点右上角的刷新图标重新扫描插件目录。</p>
+    {% if plugin_filters.q or plugin_filters.plugin_type or plugin_filters.category or plugin_filters.execution_state or plugin_filters.manifest_state %}
+    <div class="empty-state-actions"><a class="btn btn-secondary" href="/plugins">清除筛选</a></div>
+    {% endif %}
   </div>
   {% endif %}
 </section>

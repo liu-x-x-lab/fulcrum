@@ -108,17 +108,13 @@
   {% if detail.members %}
   {% if detail.health %}
   {# 群健康度:分数 + 活跃/沉默概览,口径与 abot 一致。 #}
-  <div class="chip-row" style="margin-bottom:10px;">
+  <div class="chip-row bottom-gap">
     <span class="chip {% if detail.health.score >= 80 %}chip-success{% else %}chip-outline{% endif %}">健康度 {{ detail.health.score }} · {{ detail.health.level }}</span>
-    <span class="chip chip-outline">7 天活跃 {{ detail.health.active_7d }}</span>
-    <span class="chip chip-outline">30 天活跃 {{ detail.health.active_30d }}</span>
-    <span class="chip chip-outline">30 天沉默 {{ detail.health.silent }}</span>
-    <span class="chip chip-outline">30 天消息 {{ detail.health.messages_30d }}</span>
-    <span class="chip chip-outline">30 天插件调用 {{ detail.health.plugin_calls_30d }}</span>
+    <span class="page-meta">7 天活跃 <strong>{{ detail.health.active_7d }}</strong><span class="meta-sep">·</span>30 天活跃 <strong>{{ detail.health.active_30d }}</strong><span class="meta-sep">·</span>30 天沉默 <strong>{{ detail.health.silent }}</strong><span class="meta-sep">·</span>30 天消息 <strong>{{ detail.health.messages_30d }}</strong><span class="meta-sep">·</span>30 天插件调用 <strong>{{ detail.health.plugin_calls_30d }}</strong></span>
   </div>
   {% endif %}
-  <div class="chip-row" style="margin-bottom:10px;">
-    {% for role, count in detail.role_counts.items() %}<span class="chip chip-outline">{{ role }} {{ count }}</span>{% endfor %}
+  <div class="chip-row bottom-gap">
+    <span class="page-meta">{% for role, count in detail.role_counts.items() %}{% if not loop.first %}<span class="meta-sep">·</span>{% endif %}{{ role }} <strong>{{ count }}</strong>{% endfor %}</span>
   </div>
   {# 成员字段较多时只滚动本表，保留可聚焦区域，手机和键盘均能查看右侧邀请人及时间。 #}
   <div class="table-scroll chatroom-members-scroll" role="region" aria-label="群成员列表，可左右滚动查看" tabindex="0">
@@ -132,7 +128,7 @@
         <td class="col-compact">{% if item.role in ('owner', 'admin') %}<span class="chip {{ 'chip-muted' if item.status == 'left' else ('chip-success' if item.role == 'owner' else 'chip-outline') }}">{{ item.role_label }}</span>{% else %}{{ item.role_label }}{% endif %}</td>
         <td class="col-compact">{{ item.status_label }}</td>
         <td class="member-inviter">{% if item.inviter.known %}<span title="{{ item.inviter.external_id }} · 入群时间 {{ item.inviter.joined_at|bj_time if item.inviter.joined_at else '未知' }}{% if item.inviter.recorded_at %} · {{ item.inviter.time_label }} {{ (item.inviter.fetched_at or item.inviter.recorded_at)|bj_time }}{% endif %}">{{ item.inviter.name }}</span><div class="muted-text">{{ item.inviter.source_label }}</div>{% else %}<span class="muted-text">未知</span>{% endif %}</td>
-        {% if detail.show_points %}<td class="col-compact">{{ item.points }} <a class="btn btn-small btn-secondary" href="/points?group_id={{ detail.chatroom_external_id|urlencode }}&q={{ (item.nickname or item.member_external_id)|urlencode }}"><span class="i i-sliders" aria-hidden="true"></span><span>调整</span></a></td>{% endif %}
+        {% if detail.show_points %}<td class="col-compact"><div class="row-controls"><span>{{ item.points }}</span><a class="btn btn-small btn-secondary" href="/points?group_id={{ detail.chatroom_external_id|urlencode }}&q={{ (item.nickname or item.member_external_id)|urlencode }}"><span class="i i-sliders" aria-hidden="true"></span><span>调整</span></a></div></td>{% endif %}
         <td class="col-time">{{ item.last_active_at|bj_time if item.last_active_at else '-' }}{% if item.last_active_label %}<div class="muted-text">{{ item.last_active_label }}</div>{% endif %}</td>
       </tr>
       {% endfor %}
@@ -158,7 +154,7 @@
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="expected_name" value="{{ chatroom.name or '' }}">
               <label>新群名<input name="name" value="{{ chatroom.name or '' }}" maxlength="255" required></label>
-              <button class="btn btn-small btn-primary" type="submit">确认改名</button>
+              <button class="btn btn-small" type="submit">确认改名</button>
             </form>
           </details>
           {% endif %}
