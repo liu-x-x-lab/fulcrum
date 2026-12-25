@@ -304,12 +304,14 @@ def ingest_normalized_event(
         )
     elif channel.channel_type == "wechat_webridge":
         # 群发现和成员目录属于基础同步,在群功能、插件及免打扰开关之前处理。
+        from app.services.wechat_webridge.group_invitations import observe_inbound_event as observe_group_invitation
         from app.services.wechat_webridge.group_sync import observe_inbound_event
         from app.services.wechat_webridge.member_directory import apply_event
         from app.services.wechat_webridge.message_directory import observe_message
         from app.services.wechat_webridge.official_accounts import observe_message as observe_official_message
 
         observe_inbound_event(db, channel, normalized, conversation)
+        observe_group_invitation(db, channel, normalized, conversation)
         apply_event(db, channel, normalized, conversation)
         observe_message(db, channel, normalized, conversation)
         # 公众号没有好友快照时，按匹配账号的文章发布者补名称，历史消息共用身份目录。

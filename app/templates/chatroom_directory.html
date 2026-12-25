@@ -5,6 +5,9 @@
 <div class="chip-row">
   <span class="page-meta">共 <strong>{{ directory.summary.total }}</strong> 个群<span class="meta-sep">·</span>已启用 <strong>{{ directory.summary.enabled }}</strong>{% if directory.summary.pending %}<span class="meta-sep">·</span>待启用 <strong>{{ directory.summary.pending }}</strong>{% endif %}</span>
   {% include '_directory_sync.html' %}
+  {% if has_webridge_channels|default(false) or pending_group_invitations|default(0) %}
+  <a class="btn btn-secondary" href="/chatrooms/invitations?return_to={{ current_list_url|urlencode }}"><span class="i i-mail" aria-hidden="true"></span><span>入群邀请</span>{% if pending_group_invitations|default(0) %}<span class="btn-count-badge" aria-label="待处理 {{ pending_group_invitations }} 条">{{ pending_group_invitations }}</span>{% endif %}</a>
+  {% endif %}
   <a class="btn btn-secondary" href="/chatrooms/plugin-scopes"><span class="i i-puzzle" aria-hidden="true"></span><span>群插件批量管理</span></a>
 </div>
 {% endblock %}
