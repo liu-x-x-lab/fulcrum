@@ -6,11 +6,11 @@
 </div>
 {% endblock %}
 {% block content %}
-{% set step_number = 1 if stage in ['choose', 'wechat_method'] else (3 if stage == 'confirm' or (stage in ['webridge', 'guga'] and connection.state in ['verified', 'active']) else 2) %}
+{% set step_number = 1 if stage in ['choose', 'wechat_method'] else (3 if stage in ['confirm', 'done'] or (stage in ['webridge', 'guga'] and connection.state in ['verified', 'active']) else 2) %}
 <nav class="connection-steps" aria-label="账号接入进度">
   <div class="connection-step{% if step_number >= 1 %} is-active{% endif %}"><span>1</span><strong>选择平台</strong></div>
   <div class="connection-step{% if step_number >= 2 %} is-active{% endif %}"><span>2</span><strong>连接账号</strong></div>
-  <div class="connection-step{% if step_number >= 3 %} is-active{% endif %}"><span>3</span><strong>确认启用</strong></div>
+  <div class="connection-step{% if step_number >= 3 %} is-active{% endif %}"><span>3</span><strong>完成启用</strong></div>
 </nav>
 
 {% if quota_error %}
@@ -22,31 +22,36 @@
   <div class="section-head">
     <div><h2>选择账号平台</h2></div>
   </div>
-  <div class="connection-choice-list">
-    <a class="connection-choice" href="/channels/connect?platform=wechat">
-      <span class="connection-choice-mark">微</span>
-      <span><strong>个人微信</strong><small>iPad 协议或 Windows 客户端</small></span>
-      <span aria-hidden="true">&#8250;</span>
+  <div class="connect-platform-grid">
+    <a class="connect-platform-card" href="/channels/connect?platform=wechat">
+      <div class="connect-platform-top">
+        <span class="connect-platform-mark mark-wechat" aria-hidden="true">微</span>
+        <span class="i i-chevron-right connect-platform-arrow" aria-hidden="true"></span>
+      </div>
+      <div class="connect-platform-copy">
+        <strong>个人微信</strong>
+        <p>管理个人微信号的好友、群聊、消息与朋友圈</p>
+      </div>
     </a>
-    <a class="connection-choice" href="/channels/connect?channel_type=workwechat">
-      <span class="connection-choice-mark">企</span>
-      <span><strong>企业微信</strong><small>连接企业微信客户端中的在线账号</small></span>
-      <span aria-hidden="true">&#8250;</span>
+    <a class="connect-platform-card" href="/channels/connect?channel_type=workwechat">
+      <div class="connect-platform-top">
+        <span class="connect-platform-mark mark-wecom" aria-hidden="true">企</span>
+        <span class="i i-chevron-right connect-platform-arrow" aria-hidden="true"></span>
+      </div>
+      <div class="connect-platform-copy">
+        <strong>企业微信</strong>
+        <p>连接企业微信客户端中的在线账号</p>
+      </div>
     </a>
-    <a class="connection-choice" href="/channels/connect?channel_type=wechat_gugatool">
-      <span class="connection-choice-mark">咕</span>
-      <span><strong>咕嘎助手</strong><small>通过 iPhone 上的咕嘎助手客户端接入微信</small></span>
-      <span aria-hidden="true">&#8250;</span>
-    </a>
-    <a class="connection-choice" href="/channels/connect?channel_type=telegram">
-      <span class="connection-choice-mark">TG</span>
-      <span><strong>Telegram</strong><small>使用 Bot Token 验证机器人身份</small></span>
-      <span aria-hidden="true">&#8250;</span>
-    </a>
-    <a class="connection-choice" href="/channels/connect?channel_type=wechat_webridge">
-      <span class="connection-choice-mark">桥</span>
-      <span><strong>微桥 WeBridge</strong><small>通过手机长轮询或 WebSocket 接入个人微信并管理好友、群组和消息</small></span>
-      <span aria-hidden="true">&#8250;</span>
+    <a class="connect-platform-card" href="/channels/connect?channel_type=telegram">
+      <div class="connect-platform-top">
+        <span class="connect-platform-mark mark-tg" aria-hidden="true">TG</span>
+        <span class="i i-chevron-right connect-platform-arrow" aria-hidden="true"></span>
+      </div>
+      <div class="connect-platform-copy">
+        <strong>Telegram</strong>
+        <p>通过 Bot Token 接入 Telegram 机器人</p>
+      </div>
     </a>
   </div>
 </section>
@@ -55,21 +60,34 @@
   <div class="section-head">
     <div><h2>选择个人微信连接方式</h2></div>
   </div>
-  <div class="connection-choice-list">
-    <a class="connection-choice" href="/channels/connect?channel_type=wechat_ipad">
-      <span class="connection-choice-mark">扫</span>
-      <span><strong>iPad 协议</strong><small>连接协议服务后扫码登录</small></span>
-      <span aria-hidden="true">&#8250;</span>
+  <div class="connect-method-grid">
+    <a class="connect-method-card is-recommended" href="/channels/connect?channel_type=wechat_webridge">
+      <span class="connect-method-icon" aria-hidden="true"><span class="i i-link"></span></span>
+      <span class="connect-method-copy">
+        <span class="connect-method-title"><strong>手机微桥</strong><span class="ai-preset-badge">推荐 · 稳定</span></span>
+        <small>需一台运行微信的 iPhone，支持完整群聊、好友与朋友圈</small>
+      </span>
     </a>
-    <a class="connection-choice" href="/channels/connect?channel_type=wechat_winauto">
-      <span class="connection-choice-mark">Win</span>
-      <span><strong>Windows 客户端</strong><small>连接本地客户端并读取当前微信账号</small></span>
-      <span aria-hidden="true">&#8250;</span>
+    <a class="connect-method-card" href="/channels/connect?channel_type=wechat_ipad">
+      <span class="connect-method-icon" aria-hidden="true"><span class="i i-grid"></span></span>
+      <span class="connect-method-copy">
+        <span class="connect-method-title"><strong>微信扫码登录</strong><span class="connect-scene-tag">免备机</span></span>
+        <small>无需额外手机或电脑，直接微信扫码快速上线</small>
+      </span>
     </a>
-    <a class="connection-choice" href="/channels/connect?channel_type=wechat_webridge">
-      <span class="connection-choice-mark">桥</span>
-      <span><strong>微桥 WeBridge</strong><small>服务端长轮询或 WebSocket，适合手机微信渠道</small></span>
-      <span aria-hidden="true">&#8250;</span>
+    <a class="connect-method-card" href="/channels/connect?channel_type=wechat_winauto">
+      <span class="connect-method-icon" aria-hidden="true"><span class="i i-settings"></span></span>
+      <span class="connect-method-copy">
+        <span class="connect-method-title"><strong>Windows 电脑端</strong><span class="connect-scene-tag">电脑常开</span></span>
+        <small>连接本地电脑上已登录的微信客户端</small>
+      </span>
+    </a>
+    <a class="connect-method-card" href="/channels/connect?channel_type=wechat_gugatool">
+      <span class="connect-method-icon" aria-hidden="true"><span class="i i-bot"></span></span>
+      <span class="connect-method-copy">
+        <span class="connect-method-title"><strong>咕嘎助手（iPhone）</strong><span class="connect-scene-tag">备选</span></span>
+        <small>适用于已在 iPhone 安装咕嘎助手的用户</small>
+      </span>
     </a>
   </div>
   <div class="form-actions-inline top-gap"><a class="btn btn-secondary" href="/channels/connect"><span class="i i-arrow-left" aria-hidden="true"></span><span>上一步</span></a></div>
@@ -78,14 +96,13 @@
 <section class="work-surface connection-surface">
   <div class="section-head">
     <div>
-
       <h2>
         {% if requested_type == 'telegram' %}连接 Telegram
         {% elif requested_type == 'workwechat' %}连接企业微信
-        {% elif requested_type == 'wechat_ipad' %}连接微信 iPad 协议
-        {% elif requested_type == 'wechat_gugatool' %}连接咕嘎助手
-        {% elif requested_type == 'wechat_webridge' %}连接微桥 WeBridge
-        {% else %}连接微信 Windows 客户端{% endif %}
+        {% elif requested_type == 'wechat_ipad' %}微信扫码登录
+        {% elif requested_type == 'wechat_gugatool' %}连接咕嘎助手（iPhone）
+        {% elif requested_type == 'wechat_webridge' %}连接手机微桥
+        {% else %}连接 Windows 电脑端{% endif %}
       </h2>
     </div>
   </div>
@@ -126,13 +143,25 @@
     {% elif requested_type == 'wechat_ipad' %}
     {% include '_wechat_ipad_login_network.html' %}
     {% elif requested_type == 'wechat_gugatool' %}
-    <p class="muted-text full-row">保存后会生成这个账号专属的 Agent 地址。把地址填到手机咕嘎助手的「服务器地址」，连接方式可选 HTTP 长轮询或 WebSocket；手机注册后在这里核对微信账号并确认接入。</p>
+    <p class="muted-text full-row">下一步会生成专属连接地址，粘贴到手机咕嘎助手「服务器地址」后返回此页确认即可。</p>
+    <details class="disclosure connect-advanced-box full-row">
+      <summary><span>连接说明</span></summary>
+      <div class="connect-advanced-body">
+        <p class="muted-text">支持 HTTP 长轮询或 WebSocket，需确保手机网络能访问本服务；专属地址含访问令牌，请勿复用到其他账号。</p>
+      </div>
+    </details>
     {% elif requested_type == 'wechat_webridge' %}
-    <p class="muted-text full-row">下一步自动生成专属接入地址，可选长轮询或 WebSocket。复制到手机微桥插件后，在这里核对微信账号并确认接入。</p>
+    <p class="muted-text full-row">下一步会生成专属连接地址，粘贴到手机微桥插件「服务器地址」后返回此页确认即可。</p>
+    <details class="disclosure connect-advanced-box full-row">
+      <summary><span>连接说明</span></summary>
+      <div class="connect-advanced-body">
+        <p class="muted-text">默认使用长轮询，也可在连接页切换为 WebSocket；同一时刻只需开启一种模式，确保手机网络能访问本服务。</p>
+      </div>
+    </details>
     {% endif %}
     <div class="full-row form-actions-inline">
-      <button class="btn" type="submit">{% if requested_type == 'wechat_ipad' %}开始登录{% elif requested_type in ['wechat_webridge', 'wechat_gugatool'] %}生成接入地址{% else %}验证账号{% endif %}</button>
-      <a class="btn btn-secondary" href="{% if requested_type in ['wechat_ipad', 'wechat_winauto'] %}/channels/connect?platform=wechat{% else %}/channels/connect{% endif %}"><span class="i i-arrow-left" aria-hidden="true"></span><span>上一步</span></a>
+      <button class="btn" type="submit">{% if requested_type == 'wechat_ipad' %}获取登录二维码{% elif requested_type in ['wechat_webridge', 'wechat_gugatool'] %}生成连接地址{% else %}验证账号{% endif %}</button>
+      <a class="btn btn-secondary" href="{% if requested_type in ['wechat_ipad', 'wechat_winauto', 'wechat_webridge', 'wechat_gugatool'] %}/channels/connect?platform=wechat{% else %}/channels/connect{% endif %}"><span class="i i-arrow-left" aria-hidden="true"></span><span>上一步</span></a>
       {% if requested_type == 'workwechat' %}<a class="btn btn-ghost" href="/provider-nodes"><span class="i i-plus" aria-hidden="true"></span><span>连接新客户端</span></a>{% endif %}
     </div>
   </form>
@@ -140,16 +169,21 @@
 {% elif stage == 'guga' and channel %}
 <section class="work-surface connection-surface" data-webridge-connect data-status-url="/channels/{{ channel.id }}/connect/status" data-copy-status="地址已复制，请粘贴到咕嘎助手的「服务器地址」。" data-nickname-pending="暂未获取，收到群消息后自动补全">
   <div class="section-head">
-    <div><h2>连接咕嘎助手</h2><p>复制地址 → 手机填写 → 核对并确认</p></div>
+    <div><h2>连接咕嘎助手（iPhone）</h2><p>复制地址 → 粘贴到手机咕嘎助手「服务器地址」 → 返回此页确认</p></div>
     <span class="chip{% if connection.state == 'active' %} chip-success{% else %} chip-muted{% endif %}" data-connection-state>{{ connection.label }}</span>
   </div>
-  <label for="webridge-connection-url"><strong>专属 Agent 地址</strong></label>
+  <label for="webridge-connection-url"><strong>专属连接地址</strong></label>
   <div class="webridge-connection-address top-gap">
     <textarea id="webridge-connection-url" rows="3" readonly spellcheck="false" autocomplete="off" aria-describedby="webridge-address-help">{{ guga_url }}</textarea>
     <button class="btn btn-secondary btn-icon" type="button" data-copy-address title="复制地址" aria-label="复制地址"><span class="i i-copy" aria-hidden="true"></span></button>
   </div>
   <p id="webridge-copy-status" role="status" aria-live="polite"></p>
-  <p class="muted-text" id="webridge-address-help">在手机咕嘎助手设置页把完整地址填入「服务器地址」，连接方式选 HTTP 或 WebSocket，然后打开总开关。地址内含这个账号的专属 Token，请勿用于其他账号。</p>
+  <details class="disclosure connect-advanced-box top-gap">
+    <summary><span>连接说明与通信模式</span></summary>
+    <div class="connect-advanced-body">
+      <p class="muted-text" id="webridge-address-help">在手机咕嘎助手设置页把完整地址填入「服务器地址」，连接方式选 HTTP 或 WebSocket，然后打开总开关。地址内含这个账号的专属 Token，请勿用于其他账号。</p>
+    </div>
+  </details>
   <p class="notice-card top-gap" data-connection-waiting{% if guga_account.account_id %} hidden{% endif %} role="status">等待手机连接，连接后会自动显示微信账号信息。</p>
   <div class="top-gap" data-connection-account{% if not guga_account.account_id %} hidden{% endif %}>
     <div class="webridge-account-heading">
@@ -178,23 +212,27 @@
 {% elif stage == 'webridge' and channel %}
 <section class="work-surface connection-surface" data-webridge-connect data-status-url="/channels/{{ channel.id }}/connect/status">
   <div class="section-head">
-    <div><h2>连接微桥 WeBridge</h2><p>复制地址 → 手机连接 → 核对并确认</p></div>
+    <div><h2>连接手机微桥</h2><p>复制地址 → 粘贴到手机插件「服务器地址」 → 返回此页确认</p></div>
     <span class="chip{% if connection.state == 'active' %} chip-success{% else %} chip-muted{% endif %}" data-connection-state>{{ connection.label }}</span>
   </div>
-  <label for="webridge-transport"><strong>通信模式</strong></label>
-  <select id="webridge-transport" class="top-gap" data-webridge-transport>
-    <option value="poll" data-address="{{ webridge_url }}">长轮询</option>
-    <option value="ws" data-address="{{ webridge_ws_url }}">WebSocket</option>
-  </select>
-  <p class="muted-text">请与手机插件选择的模式保持一致，同一时刻只使用一种模式。</p>
-  <label for="webridge-connection-url"><strong>专属接入地址</strong></label>
+  <label for="webridge-connection-url"><strong>专属连接地址</strong></label>
   <div class="webridge-connection-address top-gap">
     <textarea id="webridge-connection-url" rows="3" readonly spellcheck="false" autocomplete="off" aria-describedby="webridge-address-help">{{ webridge_url }}</textarea>
     <button class="btn btn-secondary btn-icon" type="button" data-copy-address title="复制地址" aria-label="复制地址"><span class="i i-copy" aria-hidden="true"></span></button>
   </div>
   <p id="webridge-copy-status" role="status" aria-live="polite"></p>
-  <p class="muted-text" id="webridge-address-help">在手机微桥设置中选择「长轮询」，将完整地址粘贴到「服务端地址」，并打开总开关。手机需要能访问本服务。地址内含专属 Token，请只用于这个账号。</p>
-  <noscript><p>WebSocket 地址：<code>{{ webridge_ws_url }}</code>，请填入手机插件的「WebSocket 服务端地址」。</p></noscript>
+  <details class="disclosure connect-advanced-box top-gap">
+    <summary><span>连接说明与通信模式</span></summary>
+    <div class="connect-advanced-body">
+      <label for="webridge-transport"><strong>通信模式</strong></label>
+      <select id="webridge-transport" data-webridge-transport>
+        <option value="poll" data-address="{{ webridge_url }}">长轮询（推荐）</option>
+        <option value="ws" data-address="{{ webridge_ws_url }}">WebSocket</option>
+      </select>
+      <p class="muted-text" id="webridge-address-help">请与手机插件选择的模式保持一致，同一时刻只使用一种模式。地址内含专属 Token，请勿用于其他账号。</p>
+      <noscript><p>WebSocket 地址：<code>{{ webridge_ws_url }}</code></p></noscript>
+    </div>
+  </details>
   <p class="notice-card top-gap" data-connection-waiting{% if webridge_account.account_id %} hidden{% endif %} role="status">等待手机连接，连接后会自动显示微信账号信息。</p>
   <div class="top-gap" data-connection-account{% if not webridge_account.account_id %} hidden{% endif %}>
     <div class="webridge-account-heading">
@@ -281,6 +319,32 @@
     </div>
   </form>
 </section>
+{% elif stage == 'done' and channel %}
+{% set done_account = account|default(none) %}
+{% set sync_action = sync_groups_action|default('') %}
+<section class="work-surface connection-surface connect-success-card">
+  <div class="connect-success-head">
+    <span class="connect-success-icon" aria-hidden="true"><span class="i i-check"></span></span>
+    <div>
+      <h2>账号已上线</h2>
+      <p class="muted-text">{{ (done_account.name if done_account else channel.name) }} · {{ channel.channel_type|channel_type_label }}</p>
+    </div>
+  </div>
+  <div class="connect-next-actions">
+    {% if sync_action %}
+    <form method="post" action="{{ sync_action }}" data-action-feedback>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      {% if sync_action == '/chatrooms/sync' %}<input type="hidden" name="channel_id" value="{{ channel.id }}" />{% endif %}
+      {% if '/wechat-webridge/command' in sync_action or channel.channel_type == 'wechat_webridge' %}<input type="hidden" name="command_name" value="groups_all" /><input type="hidden" name="args_json" value="{}" />{% endif %}
+      <button class="btn" type="submit"><span class="i i-users" aria-hidden="true"></span><span>同步群聊并开启第一个群</span></button>
+    </form>
+    {% else %}
+    <a class="btn" href="/channels/{{ channel.id }}"><span class="i i-users" aria-hidden="true"></span><span>同步群聊并开启第一个群</span></a>
+    {% endif %}
+    <a class="btn btn-secondary" href="/tenant/ai"><span class="i i-bot" aria-hidden="true"></span><span>60 秒接入 AI 助手</span></a>
+    <a class="ai-text-link" href="/channels/{{ channel.id }}">进入账号工作台</a>
+  </div>
+</section>
 {% endif %}
 
 {% if stage == 'configure' and requested_type == 'workwechat' %}
@@ -358,6 +422,17 @@
     };
     fieldset.querySelectorAll('input[name="proxy_mode"]').forEach((radio) => radio.addEventListener("change", syncMode));
     syncMode();
+    // 折叠区内出现原生校验失败时自动展开并聚焦，防止提交静默卡死。
+    const details = fieldset.closest("details[data-login-network-details]");
+    const form = fieldset.closest("form");
+    form?.addEventListener("invalid", (event) => {
+      if (details && details.contains(event.target)) {
+        details.open = true;
+      }
+    }, true);
+    if (details && fieldset.querySelector("[required]")) {
+      details.open = true;
+    }
   })();
 </script>
 {% endif %}

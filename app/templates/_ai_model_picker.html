@@ -1,12 +1,22 @@
 {# 仅使用供应商的公开模型目录；浏览器和能力表单从不接触凭据。 #}
-{% macro model_picker(catalog, provider_name, model_name, provider_id, selected_model, label, inherit_models=[]) %}
-<div class="full-row form-grid" data-ai-model-picker>
-  <label><span>{{ label }}供应商</span>
-    <select name="{{ provider_name }}" data-ai-provider>
-      <option value="" data-models="{{ inherit_models|tojson|forceescape }}">{{ '沿用租户默认' if provider_name == 'cfg_provider_id' else '请选择供应商' }}</option>
-      {% for provider in catalog %}<option value="{{ provider.id }}" data-models="{{ provider.models|tojson|forceescape }}"{% if provider_id|string == provider.id|string %} selected{% endif %}>{{ provider.name }}{{ '（已停用）' if not provider.enabled else '' }}</option>{% endfor %}
+{% macro model_picker(catalog, provider_name, model_name, provider_id, selected_model, label, inherit_models=[], single_provider=none, recommended_model='', disabled=false) %}
+{% set is_single = provider_name != 'cfg_provider_id' and single_provider is not none and (not provider_id or provider_id|string == single_provider.id|string) %}
+{% set effective_rec = recommended_model or (single_provider.recommended_vision_model|default('') if 'vision' in model_name else single_provider.recommended_model|default('')) if single_provider is not none else recommended_model %}
+<div class="full-row form-grid ai-model-picker{% if is_single %} is-single-provider{% endif %}" data-ai-model-picker{% if effective_rec %} data-recommended-model="{{ effective_rec }}"{% endif %}>
+  {% if is_single %}
+  <input type="hidden" name="{{ provider_name }}" value="{{ single_provider.id }}" data-ai-provider data-models="{{ (single_provider.models|default([]))|tojson|forceescape }}" data-recommended-model="{{ effective_rec }}" />
+  <div class="full-row ai-model-field">
+    <label><span>{{ label }}模型</span><span class="config-suggestions" data-config-suggestions><input type="text" name="{{ model_name }}" value="{{ selected_model or '' }}" maxlength="100" list="ai-models-{{ model_name }}" data-ai-model autocomplete="off" placeholder="搜索或输入模型 ID"{% if disabled %} disabled{% endif %} /><datalist id="ai-models-{{ model_name }}" data-ai-model-list></datalist></span></label>
+    <span class="ai-field-source">来源：{{ single_provider.name }}</span>
+  </div>
+  {% else %}
+  <label><span>{{ label }}服务商</span>
+    <select name="{{ provider_name }}" data-ai-provider{% if disabled %} disabled{% endif %}>
+      <option value="" data-models="{{ inherit_models|tojson|forceescape }}" data-recommended-model="{{ recommended_model }}">{{ '沿用租户默认' if provider_name == 'cfg_provider_id' else '请选择服务商' }}</option>
+      {% for provider in catalog %}<option value="{{ provider.id }}" data-models="{{ provider.models|tojson|forceescape }}" data-recommended-model="{{ (provider.recommended_vision_model|default('') if 'vision' in model_name else provider.recommended_model|default('')) }}"{% if provider_id|string == provider.id|string %} selected{% endif %}>{{ provider.name }}{{ '（已停用）' if not provider.enabled else '' }}</option>{% endfor %}
     </select>
   </label>
-  <label><span>{{ label }}模型</span><span class="config-suggestions" data-config-suggestions><input type="text" name="{{ model_name }}" value="{{ selected_model or '' }}" maxlength="100" list="ai-models-{{ model_name }}" data-ai-model autocomplete="off" placeholder="搜索或输入模型 ID" /><datalist id="ai-models-{{ model_name }}" data-ai-model-list></datalist></span></label>
+  <label><span>{{ label }}模型</span><span class="config-suggestions" data-config-suggestions><input type="text" name="{{ model_name }}" value="{{ selected_model or '' }}" maxlength="100" list="ai-models-{{ model_name }}" data-ai-model autocomplete="off" placeholder="搜索或输入模型 ID"{% if disabled %} disabled{% endif %} /><datalist id="ai-models-{{ model_name }}" data-ai-model-list></datalist></span></label>
+  {% endif %}
 </div>
 {% endmacro %}

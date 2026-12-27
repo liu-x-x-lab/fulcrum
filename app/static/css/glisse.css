@@ -612,8 +612,10 @@ input[type="checkbox"]:where(:not([role="switch"]):not(.app-nav-toggle)):focus-v
   .wechat-thread,
   .auth-panel,
   .section-tabs,
+  .ai-subtabs,
   .chatroom-tabs,
-  .gf-mode-list {
+  .gf-mode-list,
+  .msg-new-pill {
     background-color: var(--bg-cool) !important;
     background-image: none !important;
     -webkit-backdrop-filter: none !important;
@@ -646,7 +648,23 @@ input[type="checkbox"]:where(:not([role="switch"]):not(.app-nav-toggle)):focus-v
   .lg-glass::after,
   .lg-seg-indicator,
   .ui-switch-track,
-  .ui-switch-track::after {
+  .ui-switch-track::after,
+  .connect-platform-card,
+  .connect-method-card,
+  .pl-account-check-item,
+  .pl-scope-radio-card,
+  .diag-banner,
+  .dash-todo-bar,
+  .ob-step-item,
+  .msg-new-pill,
+  .pa-quick-chip,
+  .pa-preview-bar,
+  .remark-trigger,
+  .relay-prereq-card,
+  .app-toast-close,
+  .mem-bank-item,
+  .mem-entry-row,
+  .mem-delete-btn {
     transition-duration: 0.01ms !important;
   }
 }
@@ -654,8 +672,24 @@ input[type="checkbox"]:where(:not([role="switch"]):not(.app-nav-toggle)):focus-v
 @media (forced-colors: active) {
   .ui-switch,
   .section-tabs,
+  .ai-subtabs,
   .chatroom-tabs,
-  .gf-mode-list {
+  .gf-mode-list,
+  .ch-orphan-box,
+  .connect-advanced-box,
+  .connect-platform-card,
+  .connect-method-card,
+  .diag-banner,
+  .gf-state-filter,
+  .gf-rail-addable,
+  .dash-todo-bar,
+  .ob-step-item,
+  .msg-new-pill,
+  .relay-prereq-card,
+  .pa-preview-bar,
+  .app-toast,
+  .mem-danger-disclosure,
+  .mem-bank-item.is-active {
     forced-color-adjust: none;
     outline: 1px solid ButtonText;
   }

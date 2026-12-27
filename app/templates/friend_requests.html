@@ -10,7 +10,7 @@
   {% if channels|length > 1 %}
   <form method="get" action="/contacts/requests" class="compact-filter-form">
     <label class="compact-filter-field"><span>账号</span>
-      <select name="channel_id">
+      <select name="channel_id" data-auto-submit>
         <option value="0">全部</option>
         {% for c in channels %}<option value="{{ c.id }}"{% if channel_id == c.id %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
       </select>

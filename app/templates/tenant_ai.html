@@ -1,88 +1,787 @@
 {% extends 'base.html' %}
 {% from '_ai_model_picker.html' import model_picker %}
-{% block hero_actions %}<a class="btn btn-secondary" href="/tenant/ai-providers">管理 AI 供应商</a>{% endblock %}
+{% set current_tab = active_tab|default('capabilities') %}
+{% set onboarding_on = show_onboarding|default(false) %}
+{% set presets = provider_presets|default([]) %}
+{% set p_rows = provider_rows|default([]) %}
+{% set p_form = provider_form|default(none) %}
+{% set ob_form = onboarding_form|default({}) %}
+{% set cap_hint = capability_hint|default('') %}
+{% set single_provider = single_ready_provider|default(none) %}
+{% set vision_capable = has_vision_capable_provider|default(true) %}
+{% set persona_list = persona_presets|default([]) %}
+{% set d_rows = decision_rows|default([]) %}
+{% set is_readonly = subscription_readonly|default(false) %}
+{% set can_edit = can_manage_users and not is_readonly %}
+{% set mem_count = memory_count|default(none) %}
+{% set mem_view = memory_view|default(none) %}
+{% set computed_state = status_state|default('ready' if ready else ('error' if (setting and setting.enabled) else 'disabled')) %}
+{% set provider_count = p_rows|length if p_rows else (ai_catalog|default([])|length) %}
+{% set log_count = d_rows|length if d_rows else (decisions|default([])|length) %}
+{% set mark_classes = {'deepseek': 'mark-ds', 'qwen': 'mark-qw', 'zhipu': 'mark-zp', 'kimi': 'mark-km', 'siliconflow': 'mark-sf', 'doubao': 'mark-db', 'openrouter': 'mark-or', 'openai': 'mark-oa'} %}
+{% set vision_on = setting.vision_enabled if setting else false %}
+{% set image_on = setting.image_enabled if setting else false %}
+{% set status_map = {
+  'routed': ('已执行命令', 'chip-success'),
+  'chatted': ('已回复', 'chip-success'),
+  'image_generated': ('已生成图片', 'chip-success'),
+  'image_edited': ('已改图', 'chip-success'),
+  'asked': ('已追问确认', 'badge-info'),
+  'no_match': ('未命中功能', 'chip-muted'),
+  'low_confidence': ('意图不明确', 'chip-muted'),
+  'image_error': ('绘图失败', 'badge-error'),
+  'error': ('调用失败', 'badge-error'),
+  'rejected': ('已拒绝', 'badge-error')
+} %}
+{% set tone_map = {
+  'success': 'chip-success',
+  'info': 'badge-info',
+  'warning': 'badge-warning',
+  'danger': 'badge-error',
+  'error': 'badge-error',
+  'muted': 'chip-muted'
+} %}
+
+{% block hero_actions %}
+{% if current_tab == 'providers' and can_edit and p_form is none %}
+<a class="btn" href="/tenant/ai?tab=providers&amp;mode=new"><span class="i i-plus" aria-hidden="true"></span><span>新增模型服务</span></a>
+{% endif %}
+{% endblock %}
+
 {% block content %}
-<section class="work-surface">
-  <div class="section-head">
-    <div><h2>AI 助手</h2></div>
-    <span class="chip {% if ready %}chip-success{% else %}chip-muted{% endif %}">{{ '已就绪' if ready else '未启用' }}</span>
-  </div>
-  <p class="muted-text">群里 @ 机器人，私聊直接提问。对话、识图、绘图分别选择模型；连接和密钥统一在「AI 供应商」管理。各群可覆盖对话模型，已有的 /命令 不受影响。</p>
-  <form method="post" action="/tenant/ai" class="form-grid">
+<div class="ai-workbench-bar">
+  <nav class="ai-subtabs" aria-label="AI 助手视图">
+    <a class="ai-subtab{% if current_tab == 'capabilities' %} active{% endif %}" href="/tenant/ai?tab=capabilities" data-ai-tab-link{% if current_tab == 'capabilities' %} aria-current="page"{% endif %}>能力配置</a>
+    <a class="ai-subtab{% if current_tab == 'providers' %} active{% endif %}" href="/tenant/ai?tab=providers" data-ai-tab-link{% if current_tab == 'providers' %} aria-current="page"{% endif %}>模型服务{% if provider_count > 0 %}<span class="ai-subtab-count">{{ provider_count }}</span>{% endif %}</a>
+    <a class="ai-subtab{% if current_tab == 'memories' %} active{% endif %}" href="/tenant/ai?tab=memories" data-ai-tab-link{% if current_tab == 'memories' %} aria-current="page"{% endif %}>记忆管理{% if mem_count is not none and mem_count > 0 %}<span class="ai-subtab-count" data-mem-tab-count>{{ mem_count }}</span>{% endif %}</a>
+    <a class="ai-subtab{% if current_tab == 'logs' %} active{% endif %}" href="/tenant/ai?tab=logs" data-ai-tab-link{% if current_tab == 'logs' %} aria-current="page"{% endif %}>响应记录{% if log_count > 0 %}<span class="ai-subtab-count">{{ log_count }}</span>{% endif %}</a>
+  </nav>
+  {% if onboarding_on and current_tab == 'capabilities' and can_edit %}
+  <span class="section-meta">首次接入约 60 秒</span>
+  {% endif %}
+</div>
+
+{% if is_readonly %}
+<div class="ai-readonly-banner" role="status">
+  <span><span class="i i-info" aria-hidden="true"></span>当前订阅为只读状态，配置暂不可修改。</span>
+  <a class="ai-text-link" href="/account/billing">前往续费</a>
+</div>
+{% endif %}
+
+{% if current_tab == 'capabilities' %}
+  {% if onboarding_on %}
+    {% if can_edit %}
+    {% set selected_preset = ob_form.get('preset_key', '') or (presets[0].key if presets else 'custom') %}
+    {% set pending_id = ob_form.get('pending_provider_id', '') %}
+    {% set active_ns = namespace(preset=presets[0] if presets else none) %}{% for item in presets %}{% if item.key == selected_preset %}{% set active_ns.preset = item %}{% endif %}{% endfor %}
+    {% set ob_base = (ob_form.get('api_base', '') or '').strip().rstrip('/') %}
+    {% set preset_base = ((active_ns.preset.api_base if (active_ns.preset and selected_preset != 'custom') else '') or '').strip().rstrip('/') %}
+    {% set manual_base_open = selected_preset != 'custom' and ob_base != '' and ob_base != preset_base %}
+    <section class="work-surface ai-onboarding" data-ai-onboarding data-manual-base="{{ 'true' if manual_base_open else 'false' }}">
+      <form method="post" action="/tenant/ai/quick-connect" data-busy-text="正在连接并验证模型…">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        {% if pending_id %}
+        {# Step-2 降级态：自定义接口不支持 /models 时，保留已保存连接，仅补填 1 个对话模型名 #}
+        <input type="hidden" name="pending_provider_id" value="{{ pending_id }}" />
+        <input type="hidden" name="preset_key" value="{{ selected_preset }}" />
+        <div class="ai-pending-box">
+          <div class="ai-step-head">
+            <span class="ai-step-num">2</span>
+            <h2>补填 1 个可用对话模型</h2>
+          </div>
+          <p class="muted-text">已保存连接「{{ ob_form.get('pending_provider_name', '自定义服务') }}」（<code>{{ ob_form.get('pending_provider_base', '') }}</code>），无需重复填写密钥。请输入该服务商支持的一个对话模型 ID：</p>
+          <div class="ai-key-action-row">
+            <label>
+              <span>对话模型名</span>
+              <input type="text" name="custom_model" value="{{ ob_form.get('custom_model', '') }}" maxlength="100" required placeholder="例如 gpt-4o-mini" autocomplete="off" data-ai-custom-model />
+            </label>
+            <button class="btn ai-connect-btn" type="submit" data-busy-text="正在验证模型并启用…">验证并启用</button>
+          </div>
+          {% if onboarding_error|default('') %}
+          <div class="ai-inline-alert" role="alert" data-ai-onboarding-error>
+            <span class="i i-info" aria-hidden="true"></span>
+            <span>{{ onboarding_error }}</span>
+          </div>
+          {% endif %}
+        </div>
+        {% else %}
+        <fieldset class="ai-preset-fieldset">
+          <legend class="ai-sr-only">选择模型服务商</legend>
+          <div class="ai-step-head">
+            <span class="ai-step-num">1</span>
+            <h2>选择模型服务商</h2>
+          </div>
+          <div class="ai-preset-grid">
+            {% for preset in presets %}
+            {% set is_checked = selected_preset == preset.key %}
+            <label class="ai-preset-card{% if is_checked %} is-selected{% endif %}"
+              data-preset="{{ preset.key }}"
+              data-name="{{ preset.name }}"
+              data-api-base="{{ preset.api_base }}"
+              data-host="{{ preset.api_base|replace('https://', '')|replace('http://', '') }}"
+              data-doc-url="{{ preset.console_url|default('') }}"
+              data-doc-label="前往 {{ preset.console_label|default(preset.name) }} 获取密钥"
+              data-requires-endpoint="{{ 'true' if preset.requires_endpoint_id|default(false) else 'false' }}">
+              <input type="radio" name="preset_key" value="{{ preset.key }}"{% if is_checked %} checked{% endif %} />
+              <span class="ai-provider-mark {{ mark_classes.get(preset.key, '') }}" aria-hidden="true">{{ preset.mark }}</span>
+              <span class="ai-preset-copy">
+                <span class="ai-preset-name">{{ preset.name }}{% if preset.recommended|default(false) %}<span class="ai-preset-badge">推荐</span>{% endif %}</span>
+                <span class="ai-preset-desc">{{ preset.badge_tag }}</span>
+              </span>
+              <span class="ai-preset-check" aria-hidden="true"><span class="i i-check"></span></span>
+            </label>
+            {% endfor %}
+            {% set custom_checked = selected_preset == 'custom' or not presets %}
+            <label class="ai-preset-card ai-preset-card-custom{% if custom_checked %} is-selected{% endif %}"
+              data-preset="custom"
+              data-name="自定义接口"
+              data-api-base=""
+              data-host=""
+              data-doc-url=""
+              data-requires-endpoint="false">
+              <input type="radio" name="preset_key" value="custom"{% if custom_checked %} checked{% endif %} />
+              <span class="ai-provider-mark" aria-hidden="true"><span class="i i-sliders"></span></span>
+              <span class="ai-preset-copy">
+                <span class="ai-preset-name">自定义接口</span>
+                <span class="ai-preset-desc">中转站 / 私有兼容服务</span>
+              </span>
+              <span class="ai-preset-check" aria-hidden="true"><span class="i i-check"></span></span>
+            </label>
+          </div>
+        </fieldset>
+
+        <div class="ai-connect-panel">
+          <div class="ai-step-head">
+            <span class="ai-step-num">2</span>
+            <h2>粘贴 API 密钥并连接</h2>
+          </div>
+
+          <div class="ai-selected-strip" data-ai-selected-strip{% if selected_preset == 'custom' %} hidden{% endif %}>
+            <div class="ai-selected-strip-left">
+              <span>当前选择：<strong data-ai-selected-name>{{ active_ns.preset.name if (active_ns.preset and selected_preset != 'custom') else '自定义接口' }}</strong></span>
+              <code data-ai-selected-host>{{ (active_ns.preset.api_base|replace('https://', '')|replace('http://', '')) if (active_ns.preset and selected_preset != 'custom') else '' }}</code>
+              <button type="button" class="ai-text-link" data-ai-edit-base>修改地址</button>
+            </div>
+            <a class="ai-help-link" href="{{ active_ns.preset.console_url|default('#') if active_ns.preset else '#' }}" target="_blank" rel="noopener noreferrer" data-ai-help-link{% if not active_ns.preset or not active_ns.preset.console_url|default('') or selected_preset == 'custom' %} hidden{% endif %}>
+              <span data-ai-help-text>前往 {{ active_ns.preset.console_label|default(active_ns.preset.name) if active_ns.preset else '控制台' }} 获取密钥</span>
+              <span class="i i-external" aria-hidden="true"></span>
+            </a>
+          </div>
+
+          <div class="form-grid" data-ai-custom-fields{% if selected_preset != 'custom' and not manual_base_open %} hidden{% endif %}>
+            <label>
+              <span>服务名称（选填）</span>
+              <input type="text" name="name" value="{{ ob_form.get('name', '') }}" maxlength="100" placeholder="留空自动以服务商或域名命名" data-ai-onboarding-name />
+            </label>
+            <label>
+              <span>服务地址</span>
+              <input type="text" name="api_base" value="{{ ob_form.get('api_base', '') }}" maxlength="255" placeholder="https://api.example.com/v1" autocomplete="off" spellcheck="false" data-ai-onboarding-base />
+            </label>
+          </div>
+
+          <div class="ai-endpoint-fix" data-ai-endpoint-fix hidden>
+            <span data-ai-endpoint-fix-text></span>
+            <button type="button" class="btn btn-secondary btn-small" data-ai-endpoint-fix-btn></button>
+          </div>
+
+          <div class="ai-endpoint-row" data-ai-endpoint-row{% if selected_preset != 'doubao' %} hidden{% endif %}>
+            <label>
+              <span>推理接入点 ID</span>
+              <input type="text" name="endpoint_id" value="{{ ob_form.get('endpoint_id', '') }}" maxlength="100" placeholder="例如 ep-2026xxxx-xxxxx" autocomplete="off" spellcheck="false" data-ai-endpoint-input />
+              <small class="field-hint">在火山方舟控制台「在线推理」复制接入点 ID</small>
+            </label>
+          </div>
+
+          <div class="ai-key-action-row">
+            <label>
+              <span>API 密钥</span>
+              <span class="ai-secret-wrap" data-ai-secret-wrap>
+                <input type="password" name="api_key" autocomplete="new-password" spellcheck="false" required placeholder="粘贴你的 API 密钥（通常以 sk- 开头）" data-ai-onboarding-key />
+                <button type="button" class="ai-secret-toggle" data-ai-secret-toggle aria-pressed="false" aria-label="显示 API 密钥" title="显示 API 密钥">
+                  <span class="i i-eye" aria-hidden="true"></span>
+                </button>
+              </span>
+            </label>
+            <button class="btn ai-connect-btn" type="submit" data-busy-text="正在连接并验证模型…">连接并启用</button>
+          </div>
+
+          {% if onboarding_error|default('') %}
+          <div class="ai-inline-alert" role="alert" data-ai-onboarding-error>
+            <span class="i i-info" aria-hidden="true"></span>
+            <span>{{ onboarding_error }}</span>
+          </div>
+          {% endif %}
+        </div>
+        {% endif %}
+      </form>
+    </section>
+    {% else %}
+    <section class="work-surface ai-empty-state">
+      <h2>管理员尚未启用 AI 助手</h2>
+      <p class="muted-text">{% if is_readonly %}当前订阅为只读状态，请先恢复订阅后再接入模型服务。{% else %}请联系企业管理员完成模型服务接入。{% endif %}</p>
+    </section>
+    {% endif %}
+  {% else %}
+  <form method="post" action="/tenant/ai" class="ai-cap-form" data-ai-capabilities-form{% if can_edit %} data-ai-dirty-guard{% endif %}>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-    {# 总开关:关闭后所有群和私聊都不触发 AI;已有的 /命令 不受影响。 #}
-    <div class="full-row gf-switch-list gf-switch-list-soft">
-      <label class="gf-row">
-        <span class="gf-row-copy"><strong>启用 AI 助手</strong><small>关闭后所有群和私聊都不会触发 AI，已有的 /命令 不受影响</small></span>
+
+    {# 顶部总控状态条 #}
+    <section class="work-surface ai-status-bar">
+      <div class="ai-status-lead">
+        <label class="ai-master-label">
+          <span class="ui-switch">
+            <input type="checkbox" name="enabled" role="switch" data-ai-master-switch{% if setting and setting.enabled %} checked{% endif %}{% if not can_edit %} disabled{% endif %} />
+            <span class="ui-switch-track"></span>
+          </span>
+          <strong>启用 AI 助手</strong>
+        </label>
+        {% if computed_state == 'ready' %}
+        <span class="chip chip-success"><span class="ai-status-dot" aria-hidden="true"></span>已就绪</span>
+        {% elif computed_state == 'error' %}
+        <span class="chip badge-error"><span class="ai-status-dot" aria-hidden="true"></span>配置异常</span>
+        <a class="ai-text-link" href="/tenant/ai?tab=providers">前往模型服务启用</a>
+        {% else %}
+        <span class="chip chip-muted"><span class="ai-status-dot" aria-hidden="true"></span>已停用</span>
+        {% endif %}
+        <span class="ai-status-hint">不影响已有的 /命令</span>
+      </div>
+      <div class="ai-status-meta">
+        {% if active_summary|default('') %}<b>{{ active_summary }}</b><span aria-hidden="true">·</span>{% endif %}
+        {% if setting %}<span>今日已用 {{ used_today }} / {{ setting.daily_limit }} 次</span><span aria-hidden="true">·</span>{% endif %}
+        <a class="ai-text-link" href="/tenant/ai?tab=providers" data-ai-tab-link>管理模型服务</a>
+      </div>
+    </section>
+
+    {# 能力卡 1：对话与人格 #}
+    <section class="page-section ai-cap-card is-expanded">
+      <div class="ai-cap-head">
+        <div class="ai-cap-head-lead">
+          <span class="ai-cap-icon" aria-hidden="true"><span class="i i-message"></span></span>
+          <div class="ai-cap-title-group">
+            <h3>对话与人格</h3>
+          </div>
+        </div>
+        {% if setting and setting.model %}
+        <span class="section-meta">{{ setting.model }}</span>
+        {% endif %}
+      </div>
+      <div class="ai-cap-body">
+        {{ model_picker(ai_catalog, 'provider_id', 'model', setting.provider_id if setting else '', setting.model if setting else '', '对话', [], single_provider, disabled=(not can_edit)) }}
+
+        <label class="ai-soft-switch-row">
+          <span>
+            <strong>私聊直接聊天（含人格与记忆）</strong>
+          </span>
+          <span class="ui-switch">
+            <input type="checkbox" name="chat_enabled" role="switch"{% if setting and setting.chat_enabled %} checked{% endif %}{% if not can_edit %} disabled{% endif %} />
+            <span class="ui-switch-track"></span>
+          </span>
+        </label>
+
+        <div class="ai-persona-block">
+          <div class="ai-field-head">
+            <label for="ai-persona-textarea">人格设定</label>
+            <span class="ai-persona-feedback" data-ai-persona-feedback role="status" aria-live="polite" hidden></span>
+          </div>
+          {% if persona_list and can_edit %}
+          <div class="ai-persona-chips" role="group" aria-label="人格快捷模板">
+            {% for preset in persona_list %}
+            <button type="button" class="ai-preset-chip" data-ai-persona-chip data-label="{{ preset.label }}" data-prompt="{{ preset.prompt }}" aria-pressed="false">{{ preset.label }}</button>
+            {% endfor %}
+          </div>
+          {% endif %}
+          <textarea id="ai-persona-textarea" name="persona" rows="5" maxlength="2000" placeholder="{{ default_persona }}" data-ai-persona-input data-default-persona="{{ default_persona }}"{% if not can_edit %} disabled{% endif %}>{{ setting.persona if setting else '' }}</textarea>
+          <div class="ai-persona-footer">
+            <span class="ai-persona-count" data-ai-persona-count>{{ (setting.persona|length) if (setting and setting.persona) else 0 }} / 2000</span>
+          </div>
+        </div>
+
+        {% if mem_count is not none %}
+        <div class="mem-cap-link-row">
+          <span class="muted-text">{% if mem_count > 0 %}长期记忆 · 当前 <strong>{{ mem_count }}</strong> 个记忆库{% else %}长期记忆 · 暂未沉淀记忆{% endif %}</span>
+          <a class="ai-text-link" href="/tenant/ai?tab=memories" data-ai-tab-link>前往记忆管理<span class="i i-arrow-right" aria-hidden="true"></span></a>
+        </div>
+        {% endif %}
+      </div>
+    </section>
+
+    {# 能力卡 2：看图与视频理解 #}
+    <section class="page-section ai-cap-card {{ 'is-expanded' if vision_on else 'is-collapsed' }}">
+      <div class="ai-cap-head">
+        <div class="ai-cap-head-lead">
+          <span class="ai-cap-icon" aria-hidden="true"><span class="i i-eye"></span></span>
+          <div class="ai-cap-title-group">
+            <h3>看图与视频理解</h3>
+            <p class="ai-cap-subtitle" data-ai-cap-subtitle{% if vision_on %} hidden{% endif %}>已关闭 · 开启后支持引用图片或视频提问</p>
+          </div>
+        </div>
         <span class="ui-switch">
-          <input type="checkbox" name="enabled" role="switch"{% if setting and setting.enabled %} checked{% endif %} />
+          <input type="checkbox" name="vision_enabled" role="switch" aria-label="开启或关闭看图与视频理解" aria-controls="ai-vision-panel" aria-expanded="{{ 'true' if vision_on else 'false' }}" data-ai-cap-toggle{% if vision_on %} checked{% endif %}{% if not can_edit %} disabled{% endif %} />
           <span class="ui-switch-track"></span>
         </span>
-      </label>
-    </div>
-    {{ model_picker(ai_catalog, 'provider_id', 'model', setting.provider_id if setting else '', setting.model if setting else '', '对话') }}
-    <div class="full-row gf-switch-list gf-switch-list-soft">
-      <label class="gf-row">
-        <span class="gf-row-copy"><strong>私聊启用聊天（人格 + 记忆）</strong><small>群里的聊天请到各群「群功能」的「AI 对话」里开启（未单独设置时跟随这里的开关），也可以给该群单独设置模型</small></span>
+      </div>
+      <div class="ai-cap-body" id="ai-vision-panel"{% if not vision_on %} hidden{% endif %}>
+        {{ model_picker(ai_catalog, 'vision_provider_id', 'vision_model', setting.vision_provider_id if setting else '', setting.vision_model if setting else '', '视觉', [], single_provider, disabled=(not can_edit)) }}
+        {% if not vision_capable and can_edit %}
+        <div class="ai-inline-hint">
+          <span>当前服务商不支持看图，可</span>
+          <a class="ai-text-link" href="/tenant/ai?tab=providers&amp;mode=new&amp;capability=vision">添加支持看图的服务商</a>
+        </div>
+        {% endif %}
+        <div class="ai-cap-foot-row">
+          <span class="muted-text">引用图片或视频后 @ 机器人触发 · 视频限 120 秒 / 40 MiB，抽帧分析不含声音</span>
+          {% if can_edit %}
+          <button class="btn btn-secondary btn-small" type="submit" name="action" value="test_vision" data-busy-text="正在测试图片识别…">测试看图</button>
+          {% endif %}
+        </div>
+      </div>
+    </section>
+
+    {# 能力卡 3：画图与改图 #}
+    <section class="page-section ai-cap-card {{ 'is-expanded' if image_on else 'is-collapsed' }}">
+      <div class="ai-cap-head">
+        <div class="ai-cap-head-lead">
+          <span class="ai-cap-icon" aria-hidden="true"><span class="i i-image"></span></span>
+          <div class="ai-cap-title-group">
+            <h3>画图与改图</h3>
+            <p class="ai-cap-subtitle" data-ai-cap-subtitle{% if image_on %} hidden{% endif %}>已关闭 · 开启后支持发送「画图」或引用改图</p>
+          </div>
+        </div>
         <span class="ui-switch">
-          <input type="checkbox" name="chat_enabled" role="switch"{% if setting and setting.chat_enabled %} checked{% endif %} />
+          <input type="checkbox" name="image_enabled" role="switch" aria-label="开启或关闭画图与改图" aria-controls="ai-image-panel" aria-expanded="{{ 'true' if image_on else 'false' }}" data-ai-cap-toggle{% if image_on %} checked{% endif %}{% if not can_edit %} disabled{% endif %} />
           <span class="ui-switch-track"></span>
         </span>
-      </label>
-    </div>
-    <label class="full-row"><span>人格设定</span><textarea name="persona" rows="5" maxlength="2000" placeholder="{{ default_persona }}">{{ setting.persona if setting else '' }}</textarea></label>
-    <div class="full-row section-head"><h3>独立视觉模型</h3></div>
-    <div class="full-row gf-switch-list gf-switch-list-soft">
-      <label class="gf-row">
-        <span class="gf-row-copy"><strong>识别图片和视频</strong><small>引用图片或视频后 @ 机器人提问，按需上传给此模型。视频最多 120 秒、40 MiB，抽帧分析不含声音；识别结论不自动写入长期记忆。</small></span>
-        <span class="ui-switch">
-          <input type="checkbox" name="vision_enabled" role="switch"{% if setting and setting.vision_enabled %} checked{% endif %} />
-          <span class="ui-switch-track"></span>
-        </span>
-      </label>
-    </div>
-    {{ model_picker(ai_catalog, 'vision_provider_id', 'vision_model', setting.vision_provider_id if setting else '', setting.vision_model if setting else '', '视觉') }}
-    <div class="full-row section-head"><h3>绘图模型</h3></div>
-    <div class="full-row gf-switch-list gf-switch-list-soft">
-      <label class="gf-row"><span class="gf-row-copy"><strong>绘图和引用图片改图</strong><small>发送「画图 描述」，或引用原图说「改图 修改要求」。每次一张，可能产生费用；群里还需开启「允许绘图」。</small></span><span class="ui-switch"><input type="checkbox" name="image_enabled" role="switch"{% if setting and setting.image_enabled %} checked{% endif %} /><span class="ui-switch-track"></span></span></label>
-    </div>
-    {{ model_picker(ai_catalog, 'image_provider_id', 'image_model', setting.image_provider_id if setting else '', setting.image_model if setting else '', '绘图') }}
-    <label><span>每日绘图次数上限</span><input type="number" name="image_daily_limit" min="1" max="200" value="{{ setting.image_daily_limit if setting else 20 }}" /></label>
-    {% if can_manage_users %}
-    <div class="full-row form-actions-inline">
-      <button class="btn" type="submit" name="action" value="save"><span class="i i-save" aria-hidden="true"></span><span>保存</span></button>
-      <button class="btn btn-secondary" type="submit" name="action" value="test">保存并测试连接</button>
-      <button class="btn btn-secondary" type="submit" name="action" value="test_vision">保存并测试图片识别</button>
-      {% if memory_count is none %}
-      <span class="muted-text">长期记忆：记忆服务未配置或暂时连不上</span>
-      {% else %}
-      <button class="btn btn-secondary" type="submit" name="action" value="clear_memory" data-confirm-mode="confirm" data-confirm-tone="danger" data-confirm-title="清空 AI 记忆" data-confirm-message="将删除 AI 记住的所有群和私聊里每个人的长期记忆，无法恢复。" data-confirm-points="之后机器人不再记得群友的称呼、喜好、计划等信息|聊天人格设定和已有的聊天记录不受影响" data-confirm-confirm-text="清空记忆">清空记忆（当前 {{ memory_count }} 个记忆库）</button>
-      {% endif %}
+      </div>
+      <div class="ai-cap-body" id="ai-image-panel"{% if not image_on %} hidden{% endif %}>
+        <div class="form-grid">
+          {{ model_picker(ai_catalog, 'image_provider_id', 'image_model', setting.image_provider_id if setting else '', setting.image_model if setting else '', '绘图', [], single_provider, disabled=(not can_edit)) }}
+          <label class="ai-unit-field">
+            <span>每日绘图上限</span>
+            <span class="ai-unit-input">
+              <input type="number" name="image_daily_limit" min="1" max="200" value="{{ setting.image_daily_limit if setting else 20 }}"{% if not can_edit %} disabled{% endif %} />
+              <span class="ai-unit-suffix">张 / 天</span>
+            </span>
+          </label>
+        </div>
+        <p class="muted-text">发送「画图」或引用原图「改图」触发，每次 1 张可能产生费用 · 群内使用需在对应群「群功能」开启允许绘图</p>
+      </div>
+    </section>
+
+    {% if can_edit %}
+    <div class="ai-save-bar">
+      <button class="btn" type="submit" name="action" value="save" data-busy-text="正在保存配置…"><span class="i i-save" aria-hidden="true"></span><span>保存配置</span></button>
+      <button class="btn btn-secondary" type="submit" name="action" value="test" data-busy-text="正在测试对话…">测试对话</button>
     </div>
     {% endif %}
   </form>
-  {% if setting %}<p class="muted-text">今日已调用 {{ used_today }} / {{ setting.daily_limit }} 次</p>{% endif %}
-</section>
+  {% endif %}
 
-<section class="page-section">
-  <div class="section-head"><div><h2>最近的 AI 决策</h2></div><span class="section-meta"><strong>{{ decisions|length }}</strong> 条</span></div>
-  <div class="record-list">
-    {% for item in decisions %}
-    <article class="record-row">
-      <div class="record-primary">
-        <strong>{{ item.input_text }}</strong>
-        <span>{% if item.command_text %}理解为 <code>{{ item.command_text }}</code>{% else %}{{ item.reason or '未处理' }}{% endif %}</span>
+{% elif current_tab == 'providers' %}
+  {% if p_form is not none and can_edit %}
+  <section class="work-surface ai-provider-form-surface">
+    <div class="section-head">
+      <h2>{{ '编辑模型服务' if p_form.id else '新增模型服务' }}</h2>
+      <a class="ai-text-link" href="/tenant/ai?tab=providers" data-ai-cancel-link>返回列表</a>
+    </div>
+
+    {% if not p_form.id and presets %}
+    <div class="ai-preset-strip" role="group" aria-label="快捷选择服务商预设">
+      {% for preset in presets %}
+      {% set highlight_vision = cap_hint == 'vision' and preset.supports_vision|default(false) %}
+      <button type="button" class="ai-preset-chip{% if p_form.preset_key|default('') == preset.key %} is-applied{% endif %}"
+        data-ai-provider-preset
+        data-preset="{{ preset.key }}"
+        data-name="{{ preset.name }}"
+        data-api-base="{{ preset.api_base }}"
+        aria-pressed="{{ 'true' if p_form.preset_key|default('') == preset.key else 'false' }}">
+        {{ preset.name }}{% if highlight_vision %}（支持看图）{% endif %}
+      </button>
+      {% endfor %}
+      <button type="button" class="ai-preset-chip" data-ai-provider-preset data-preset="custom" data-name="" data-api-base="" aria-pressed="false">自定义接口</button>
+    </div>
+    {% endif %}
+
+    <form method="post" action="/tenant/ai-providers/save" class="form-grid"
+      data-ai-provider-form
+      data-ai-dirty-guard
+      data-initial-api-base="{{ p_form.api_base if p_form.id else '' }}"
+      data-key-configured="{{ 'true' if p_form.key_configured else 'false' }}"
+      data-in-use="{{ 'true' if p_form.in_use|default(false) else 'false' }}"
+      data-busy-text="正在保存服务商…">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <input type="hidden" name="provider_id" value="{{ p_form.id }}" />
+      <input type="hidden" name="source" value="workbench" />
+
+      <label>
+        <span>服务名称</span>
+        <input type="text" name="name" value="{{ p_form.name }}" maxlength="100" required data-ai-provider-name />
+      </label>
+      <label>
+        <span>服务地址</span>
+        <input type="text" name="api_base" value="{{ p_form.api_base }}" placeholder="https://api.example.com/v1" maxlength="255" required spellcheck="false" data-ai-provider-base />
+      </label>
+
+      <div class="full-row ai-endpoint-fix" data-ai-endpoint-fix hidden>
+        <span data-ai-endpoint-fix-text></span>
+        <button type="button" class="btn btn-secondary btn-small" data-ai-endpoint-fix-btn></button>
       </div>
-      <dl class="record-meta">
-        <div><dt>结果</dt><dd>{{ {'routed': '已执行', 'asked': '已追问', 'chatted': '已聊天', 'image_generated': '生图已排队发送', 'image_edited': '改图已排队发送', 'image_error': '绘图失败', 'no_match': '无匹配', 'low_confidence': '把握不足', 'rejected': '已拒绝', 'error': '调用失败'}.get(item.status, item.status) }}</dd></div>
-        <div><dt>把握</dt><dd>{{ item.confidence if item.confidence is not none else '-' }}</dd></div>
-        <div><dt>时间</dt><dd>{{ format_time(item.created_at) }}</dd></div>
-      </dl>
-    </article>
+
+      <label class="full-row">
+        <span>API 密钥</span>
+        <span class="ai-secret-wrap" data-ai-secret-wrap>
+          <input type="password" name="api_key" autocomplete="new-password" spellcheck="false" placeholder="{{ '已配置，留空保持' if p_form.key_configured else '输入此服务商的密钥' }}" data-ai-provider-key />
+          <button type="button" class="ai-secret-toggle" data-ai-secret-toggle aria-pressed="false" aria-label="显示 API 密钥" title="显示 API 密钥">
+            <span class="i i-eye" aria-hidden="true"></span>
+          </button>
+        </span>
+      </label>
+
+      <div class="full-row ai-inline-warn" data-ai-base-changed-warn hidden>
+        <span class="i i-info" aria-hidden="true"></span>
+        <span>更换服务地址后必须重新填写 API 密钥。</span>
+      </div>
+
+      <div class="full-row ai-inline-warn" data-ai-in-use-warn hidden>
+        <span class="i i-info" aria-hidden="true"></span>
+        <span>停用后，当前引用此服务的对话、看图或群将暂停响应，不会自动切换至其他服务商。</span>
+      </div>
+
+      <div class="full-row ai-soft-switch-row">
+        <span><strong>启用此服务</strong></span>
+        <span class="ui-switch">
+          <input type="checkbox" name="enabled" role="switch" data-ai-provider-enabled{% if p_form.enabled %} checked{% endif %} />
+          <span class="ui-switch-track"></span>
+        </span>
+      </div>
+
+      <label class="full-row ai-checkbox-row">
+        <input type="checkbox" name="auto_refresh" value="on" data-ai-auto-refresh{% if p_form.auto_refresh|default(true) %} checked{% endif %} />
+        <span>保存后自动同步模型列表</span>
+      </label>
+
+      {% set manual_ns = namespace(count=0) %}{% for line in (p_form.manual_models or '').splitlines() %}{% if line.strip() %}{% set manual_ns.count = manual_ns.count + 1 %}{% endif %}{% endfor %}
+      {% set manual_count = manual_ns.count %}
+      <details class="full-row disclosure ai-advanced-box"{% if manual_count > 0 %} open{% endif %}>
+        <summary>
+          <span>高级选项{% if manual_count > 0 %} · 已手动补充 {{ manual_count }} 个模型{% endif %}</span>
+          <span class="ai-advanced-hint">手动补充模型、清除密钥</span>
+        </summary>
+        <div class="ai-advanced-body">
+          <label>
+            <span>手动补充模型名（每行一个）</span>
+            <textarea name="manual_models" rows="5" maxlength="50000" placeholder="服务商提供的模型 ID 或别名" spellcheck="false">{{ p_form.manual_models }}</textarea>
+          </label>
+          {% if p_form.id and p_form.key_configured %}
+          <label class="ai-clear-key-row">
+            <input type="checkbox" name="clear_key" data-ai-clear-key />
+            <span>清除已保存密钥（同时停用此服务）</span>
+          </label>
+          {% endif %}
+        </div>
+      </details>
+
+      <div class="full-row form-actions-inline">
+        <button class="btn" type="submit" data-busy-text="正在保存服务商…">保存</button>
+        <a class="btn btn-secondary" href="/tenant/ai?tab=providers" data-ai-cancel-link>取消</a>
+      </div>
+    </form>
+  </section>
+  {% else %}
+  <section class="work-surface ai-provider-surface">
+    <div class="section-head">
+      <h2>已接入的模型服务</h2>
+      <span class="section-meta">{{ p_rows|length }} 个服务商</span>
+    </div>
+    {% if p_rows %}
+    <div class="ai-provider-list">
+      {% for provider in p_rows %}
+      {% set refs = provider.references|default({}) %}
+      {% set in_use = refs.get('in_use', false) %}
+      {% set ref_labels = refs.get('labels', []) %}
+      <article class="ai-provider-item">
+        <div class="ai-provider-main">
+          <div class="ai-provider-title-row">
+            <span class="ai-provider-mark ai-provider-mark-sm {{ mark_classes.get(provider.preset_key|default(''), '') }}" aria-hidden="true">{{ provider.mark|default(provider.name[:2]|upper) }}</span>
+            <strong>{{ provider.name }}</strong>
+            <span class="chip {{ 'chip-success' if provider.enabled else 'chip-muted' }}">{{ '已启用' if provider.enabled else '已停用' }}</span>
+            {% for label in ref_labels %}
+            <span class="ai-ref-chip">{{ label }}</span>
+            {% endfor %}
+          </div>
+          <div class="ai-provider-meta">
+            <span>{{ provider.display_host|default(provider.api_base) }}</span>
+            <span aria-hidden="true"> · </span>
+            <span>{{ '密钥已配置' if provider.key_configured else '未配置密钥' }}</span>
+            <span aria-hidden="true"> · </span>
+            <span>{{ provider.models|length }} 个可用模型</span>
+          </div>
+          {% if provider.models %}
+          <details class="disclosure ai-models-disclosure ai-provider-models">
+            <summary>查看可用模型（{{ provider.models|length }}）</summary>
+            <div class="ai-model-tag-list">
+              {% for model_id in provider.models %}
+              <code>{{ model_id }}</code>
+              {% endfor %}
+            </div>
+          </details>
+          {% endif %}
+        </div>
+        {% if can_edit %}
+        <div class="ai-provider-actions">
+          <form method="post" action="/tenant/ai-providers/{{ provider.id }}/refresh">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+            <input type="hidden" name="source" value="workbench" />
+            <button class="btn btn-secondary btn-small" type="submit" data-busy-text="同步中…"{% if not provider.enabled or not provider.key_configured %} disabled title="请先启用并配置密钥"{% endif %}><span class="i i-refresh" aria-hidden="true"></span><span>同步模型</span></button>
+          </form>
+          <a class="btn btn-secondary btn-small" href="/tenant/ai?tab=providers&amp;edit={{ provider.id }}">编辑</a>
+          <a class="btn btn-secondary btn-small" href="/tenant/ai-providers?provider_id={{ provider.id }}">高级设置</a>
+          <form method="post" action="/tenant/ai-providers/{{ provider.id }}/delete">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+            <input type="hidden" name="source" value="workbench" />
+            <button class="btn btn-danger-soft btn-small" type="submit"{% if in_use %} disabled aria-disabled="true" title="正在被使用中，请先在能力配置或群设置切换模型后再删除"{% else %} data-confirm-mode="confirm" data-confirm-tone="danger" data-confirm-title="删除模型服务" data-confirm-message="将删除「{{ provider.name }}」的连接信息与已保存密钥，无法恢复。"{% endif %}>删除</button>
+          </form>
+          {% if in_use %}<span class="ai-disabled-note">使用中不可删</span>{% endif %}
+        </div>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
     {% else %}
-    <p class="muted-text">还没有 AI 决策记录。</p>
+    <div class="ai-empty-state">
+      <p class="muted-text">尚未接入模型服务。</p>
+      {% if can_edit %}
+      <div class="form-actions-inline">
+        <a class="btn" href="/tenant/ai?tab=capabilities">去快速接入</a>
+        <a class="btn btn-secondary" href="/tenant/ai?tab=providers&amp;mode=new">手动添加服务商</a>
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
+
+{% elif current_tab == 'memories' %}
+  {% set mv = mem_view if mem_view is mapping else {} %}
+  {% set mem_configured = mv.get('configured', false) %}
+  {% set mem_available = mv.get('available', false) %}
+  {% set mem_banks = mv.get('banks', []) %}
+  {% set mem_has_both = mv.get('has_both_kinds', false) %}
+  {% set sel_bank_id = mv.get('selected_bank_id', '') %}
+  {% set sel_bank = mv.get('selected_bank', none) %}
+  {% set mem_items = mv.get('items', []) %}
+  {% set mem_total = mv.get('total', 0) %}
+  {% set mem_has_more = mv.get('has_more', false) %}
+  {% set mem_page_size = mv.get('page_size', 30) %}
+  {% set mem_items_error = mv.get('items_error', '') %}
+  {% set last_dream = mv.get('last_dream', none) %}
+  {% if not mem_configured or not mem_available %}
+  <section class="work-surface mem-empty-card" role="status">
+    <span class="mem-empty-icon is-warn" aria-hidden="true"><span class="i i-info"></span></span>
+    <h2>长期记忆服务暂不可用</h2>
+    <p>不影响普通 AI 对话与指令功能，可稍后重试或联系平台管理员检查服务配置。</p>
+    {% if mem_configured %}
+    <a class="btn btn-secondary btn-small" href="/tenant/ai?tab=memories"><span class="i i-refresh" aria-hidden="true"></span><span>重试连接</span></a>
+    {% endif %}
+  </section>
+  {% elif not mem_banks %}
+  <section class="work-surface mem-empty-card" role="status">
+    <span class="mem-empty-icon" aria-hidden="true"><span class="i i-bot"></span></span>
+    <h2>还没有积累长期记忆</h2>
+    <p>AI 在群聊或私聊中持续对话后，会自动记住重要偏好与事实，并按会话分类展示在这里。</p>
+    <a class="btn btn-secondary btn-small" href="/tenant/ai?tab=capabilities">前往能力配置</a>
+  </section>
+  {% else %}
+  <div class="mem-workbench" data-mem-workbench
+    data-can-edit="{{ 'true' if can_edit else 'false' }}"
+    data-csrf-token="{{ csrf_token }}"
+    data-selected-bank="{{ sel_bank_id }}"
+    data-selected-total="{{ mem_total }}"
+    data-page-size="{{ mem_page_size }}"
+    data-has-more="{{ 'true' if mem_has_more else 'false' }}">
+    <nav class="work-surface mem-rail" aria-label="记忆库列表">
+      <div class="mem-rail-head">
+        <div class="mem-rail-title-row">
+          <strong>记忆库</strong>
+          <span class="section-meta" data-mem-bank-total>{{ mem_banks|length }} 个</span>
+        </div>
+        <div class="mem-search-box">
+          <span class="i i-search" aria-hidden="true"></span>
+          <input type="search" id="mem-bank-search" placeholder="搜索群名或账号名…" aria-label="搜索记忆库" autocomplete="off" />
+          <button type="button" class="mem-search-clear" id="mem-bank-search-clear" aria-label="清空记忆库搜索" hidden><span class="i i-x" aria-hidden="true"></span></button>
+        </div>
+        {% if mem_has_both %}
+        <div class="mem-kind-filter" role="group" aria-label="记忆库类型筛选">
+          <button type="button" class="mem-kind-btn is-active" data-mem-kind-filter="all" aria-pressed="true">全部</button>
+          <button type="button" class="mem-kind-btn" data-mem-kind-filter="group" aria-pressed="false">群聊</button>
+          <button type="button" class="mem-kind-btn" data-mem-kind-filter="dm" aria-pressed="false">私聊</button>
+        </div>
+        {% endif %}
+      </div>
+      <div class="mem-bank-scroll">
+        <ul class="mem-bank-list" id="mem-bank-list">
+          {% for bank in mem_banks %}
+          {% set is_sel = bank.bank_id == sel_bank_id %}
+          <li data-mem-bank-li>
+            <button type="button" class="mem-bank-item{% if is_sel %} is-active{% endif %}"
+              data-mem-bank-btn
+              data-bank-id="{{ bank.bank_id }}"
+              data-bank-kind="{{ bank.kind }}"
+              data-bank-kind-label="{{ bank.kind_label }}"
+              data-bank-name="{{ bank.display_name }}"
+              data-bank-count="{{ bank.fact_count }}"
+              data-search-text="{{ bank.display_name|lower }}"
+              {% if is_sel %}aria-current="true"{% endif %}>
+              <span class="mem-bank-icon {{ 'is-group' if bank.kind == 'group' else 'is-dm' }}" aria-hidden="true"><span class="i {{ 'i-users' if bank.kind == 'group' else 'i-user' }}"></span></span>
+              <span class="mem-bank-copy">
+                <span class="mem-bank-name" title="{{ bank.display_name }}">{{ bank.display_name }}</span>
+                <span class="mem-bank-meta">{{ bank.kind_label }}{% if bank.updated_label|default('') %} · {{ bank.updated_label }}{% endif %}</span>
+              </span>
+              <span class="mem-bank-count" data-bank-badge>{{ bank.fact_count }}</span>
+            </button>
+          </li>
+          {% endfor %}
+        </ul>
+        <div class="mem-rail-empty" id="mem-bank-empty" hidden>
+          <span>未找到匹配的记忆库</span>
+          <button type="button" class="ai-text-link" id="mem-bank-reset">清空筛选</button>
+        </div>
+      </div>
+    </nav>
+
+    <section class="work-surface mem-detail" aria-label="当前记忆库内容" data-mem-detail>
+      <header class="mem-detail-head">
+        <div class="mem-detail-title-group">
+          <div class="mem-detail-title-row">
+            <h2 id="mem-detail-title">{{ sel_bank.display_name if sel_bank else mem_banks[0].display_name }}</h2>
+            <span class="chip chip-muted" id="mem-detail-kind">{{ (sel_bank.kind_label if sel_bank else mem_banks[0].kind_label) }}记忆</span>
+          </div>
+          <p class="mem-detail-meta" role="status" aria-live="polite">
+            <span id="mem-detail-count-wrap">共 <strong id="mem-detail-count">{{ mem_total }}</strong> 条记忆</span>
+            <span aria-hidden="true"> · </span>
+            <span id="mem-dream-summary">{% if last_dream %}{{ last_dream.summary_text|default('最近已整理') }}{% else %}每日 03:00 自动整理去噪{% endif %}</span>
+          </p>
+        </div>
+        {% if can_edit %}
+        <div class="mem-detail-actions">
+          <button type="button" class="btn btn-secondary btn-small" id="mem-consolidate-btn"{% if mem_total == 0 %} disabled title="暂无可整理内容"{% endif %}>
+            <span class="i i-refresh" aria-hidden="true"></span>
+            <span data-mem-consolidate-label>手动整理去噪</span>
+          </button>
+        </div>
+        {% endif %}
+      </header>
+
+      <div class="mem-toolbar">
+        <div class="mem-search-box mem-entry-search">
+          <span class="i i-search" aria-hidden="true"></span>
+          <input type="search" id="mem-entry-search" placeholder="搜索记忆内容或群友昵称" aria-label="搜索当前记忆库" autocomplete="off" />
+          <button type="button" class="mem-search-clear" id="mem-entry-search-clear" aria-label="清空记忆搜索" hidden><span class="i i-x" aria-hidden="true"></span></button>
+        </div>
+        <span class="section-meta" id="mem-entry-stats" role="status" aria-live="polite">已显示 {{ mem_items|length }} / 共 {{ mem_total }} 条</span>
+      </div>
+
+      <div class="mem-inline-error" id="mem-load-error" role="alert"{% if not mem_items_error %} hidden{% endif %}>
+        <span id="mem-load-error-text">{{ mem_items_error or '加载失败，请稍后重试' }}</span>
+        <button type="button" class="btn btn-secondary btn-small" id="mem-load-retry">重试</button>
+      </div>
+
+      <div class="mem-entry-list" id="mem-entry-list">
+        {% for entry in mem_items %}
+        {% set entry_time = entry.time_label|default('') or (entry.date_label if entry.date_label|default('') != '-' else '') %}
+        <article class="mem-entry-row" data-memory-id="{{ entry.id }}" data-memory-text="{{ entry.text }}">
+          <div class="mem-entry-main">
+            <div class="mem-entry-text">{{ entry.text }}</div>
+            {% if entry.fact_type_label|default('') or entry_time %}
+            <div class="mem-entry-meta">
+              {% if entry.fact_type_label|default('') %}<span class="mem-type-tag">{{ entry.fact_type_label }}</span>{% endif %}
+              {% if entry_time %}<span>{{ entry_time }}</span>{% endif %}
+            </div>
+            {% endif %}
+          </div>
+          {% if can_edit %}
+          <button type="button" class="mem-delete-btn" data-mem-delete aria-label="删除此条记忆" title="删除此条记忆"><span class="i i-trash" aria-hidden="true"></span></button>
+          {% endif %}
+        </article>
+        {% endfor %}
+      </div>
+
+      <div class="mem-inline-empty" id="mem-entry-empty" tabindex="-1"{% if mem_items or mem_items_error %} hidden{% endif %}>
+        <span id="mem-entry-empty-text">该会话暂未记录长期记忆</span>
+        <button type="button" class="ai-text-link" id="mem-entry-reset" hidden>清空筛选</button>
+      </div>
+
+      <div class="mem-load-more" id="mem-load-more"{% if not mem_has_more %} hidden{% endif %}>
+        <button type="button" class="btn btn-secondary btn-small" id="mem-load-more-btn">加载更多（剩余 {{ (mem_total - mem_items|length) if mem_total > mem_items|length else 0 }} 条）</button>
+      </div>
+    </section>
+  </div>
+
+  {% if can_edit %}
+  <details class="disclosure mem-danger-disclosure">
+    <summary>
+      <span>危险操作 · 清空全部长期记忆</span>
+      <span class="section-meta">当前 {{ mem_banks|length }} 个记忆库</span>
+    </summary>
+    <div class="mem-danger-body">
+      <p>清空后，当前空间内所有群聊和私聊沉淀的长期记忆将被永久删除，无法恢复，但不会影响聊天记录和 AI 正常对话。</p>
+      <form method="post" action="/tenant/ai" data-confirm-mode="confirm" data-confirm-tone="danger" data-confirm-title="清空 AI 记忆" data-confirm-message="将删除 AI 记住的所有群和私聊里每个人的长期记忆，无法恢复。" data-confirm-points="将删除当前全部 {{ mem_banks|length }} 个记忆库|清空后无法恢复" data-confirm-confirm-text="清空记忆">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <input type="hidden" name="action" value="clear_memory" />
+        <button class="btn btn-danger-soft btn-small" type="submit" data-busy-text="正在清空记忆…">清空全部长期记忆</button>
+      </form>
+    </div>
+  </details>
+  {% endif %}
+  {% endif %}
+
+{% elif current_tab == 'logs' %}
+<section class="page-section ai-log-surface">
+  <div class="section-head">
+    <h2>最近响应记录</h2>
+    <span class="section-meta">{{ log_count }} 条</span>
+  </div>
+  {% if d_rows %}
+  <div class="ai-log-list">
+    {% for item in d_rows %}
+    <article class="ai-log-row">
+      <div class="ai-log-main">
+        <div class="ai-log-query">{{ item.input_text }}</div>
+        <div class="ai-log-detail">{% if item.command_text %}转为执行 <code>{{ item.command_text }}</code>{% else %}{{ item.detail_text }}{% endif %}</div>
+      </div>
+      <div class="ai-log-aside">
+        {% set raw_tone = item.status_tone|default('muted') %}
+        {% set tone_class = tone_map.get(raw_tone, raw_tone if raw_tone.startswith(('chip-', 'badge-')) else 'chip-muted') %}
+        <span class="chip {{ tone_class }}">{{ item.status_label }}</span>
+        <span class="ai-log-time">{{ format_time(item.created_at) }}</span>
+      </div>
+    </article>
     {% endfor %}
   </div>
+  {% elif decisions|default([]) %}
+  <div class="ai-log-list">
+    {% for item in decisions %}
+    {% set pair = status_map.get(item.status, (item.status, 'chip-muted')) %}
+    <article class="ai-log-row">
+      <div class="ai-log-main">
+        <div class="ai-log-query">{{ item.input_text }}</div>
+        <div class="ai-log-detail">{% if item.command_text %}转为执行 <code>{{ item.command_text }}</code>{% else %}{{ item.reason or '未处理' }}{% endif %}</div>
+      </div>
+      <div class="ai-log-aside">
+        <span class="chip {{ pair[1] }}">{{ pair[0] }}</span>
+        <span class="ai-log-time">{{ format_time(item.created_at) }}</span>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="ai-log-empty muted-text">还没有响应记录。启用后在群里 @ 机器人或私聊提问，这里会记录每次处理结果。</p>
+  {% endif %}
 </section>
+{% endif %}
 {% endblock %}
-{% block scripts %}<script src="/static/js/ai-models.js" defer></script>{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/ai-models.js?v=20261227j" defer></script>
+<script src="/static/js/ai-workbench.js?v=20261227j" defer></script>
+<script src="/static/js/ai-memory-manager.js?v=20261227k" defer></script>
+{% endblock %}

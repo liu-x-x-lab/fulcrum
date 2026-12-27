@@ -170,6 +170,10 @@
   }
 
   body.querySelectorAll("[data-media-card]").forEach(watch);
+  // 异步切换会话后，重扫新线程内的已下载图片与表情卡片。
+  document.addEventListener("messages:thread-loaded", function () {
+    body.querySelectorAll("[data-media-card]").forEach(watch);
+  });
   // 向上滚动加载更早的消息、发送后追加的消息:新出现的卡片同样处理
   new MutationObserver(function (records) {
     records.forEach(function (record) {

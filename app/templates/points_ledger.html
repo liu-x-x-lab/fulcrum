@@ -11,13 +11,13 @@
     {% if return_to %}<input type="hidden" name="return_to" value="{{ return_to }}" />{% endif %}
     <label><span>成员</span><input type="search" name="q" value="{{ directory.keyword }}" placeholder="昵称或微信号" /></label>
     <label><span>群</span>
-      <select name="group_id">
+      <select name="group_id" data-auto-submit>
         <option value="">全部</option>
         {% for item in groups %}<option value="{{ item.id }}" {% if directory.group_id == item.id %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
       </select>
     </label>
     <label><span>来源</span>
-      <select name="source">
+      <select name="source" data-auto-submit>
         <option value="">全部</option>
         {% for item in directory.source_options %}<option value="{{ item.id }}" {% if directory.source == item.id %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
       </select>

@@ -2,6 +2,7 @@
 {% from '_identity.html' import identity %}
 {% from '_friend_chat_action.html' import friend_chat_action %}
 {% from '_friend_remark.html' import friend_remark %}
+{% set dir_can_edit = (can_edit|default(true)) and not (subscription_readonly|default(false)) %}
 {# 好友:所有账号的好友合在一起,一行一个好友,可直接去聊天记录。 #}
 {% block hero_actions %}
 <div class="chip-row">
@@ -21,7 +22,7 @@
     <label class="compact-filter-field compact-filter-field-query"><span>搜索</span><input type="search" name="q" value="{{ directory.keyword }}" placeholder="昵称、备注或微信号" /></label>
     {% if channels|length > 1 %}
     <label class="compact-filter-field"><span>账号</span>
-      <select name="channel_id">
+      <select name="channel_id" data-auto-submit>
         <option value="0">全部</option>
         {% for item in channels %}<option value="{{ item.id }}" {% if directory.channel_id == item.id %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
       </select>
@@ -48,7 +49,7 @@
         </span>
       </div>
       <h3 class="contact-card-nickname" title="{{ item.nickname or item.identity.name }}">{{ item.nickname or item.identity.name }}</h3>
-      <div class="contact-card-remark">{{ friend_remark(item, can_edit, current_list_url, csrf_token) }}</div>
+      <div class="contact-card-remark">{{ friend_remark(item, dir_can_edit, current_list_url, csrf_token) }}</div>
       <div class="contact-card-metrics">
         <span>群 <strong>{{ item.group_count or '-' }}</strong></span>
         <span>分 <strong>{{ item.points or '-' }}</strong></span>
@@ -75,4 +76,33 @@
   </div>
   {% endif %}
 </section>
+
+{% if dir_can_edit %}
+<dialog class="app-modal remark-modal" id="friend-remark-modal" aria-labelledby="friend-remark-title">
+  <div class="app-modal-card">
+    <div class="app-modal-head">
+      <div><h2 id="friend-remark-title">修改好友备注</h2></div>
+      <button class="btn btn-secondary app-modal-close" type="button" data-modal-close aria-label="关闭">×</button>
+    </div>
+    <div class="remark-modal-target">
+      <span class="identity-avatar" id="fr-avatar"></span>
+      <span class="identity-text"><strong class="identity-name" id="fr-name"></strong><small class="identity-id" id="fr-sub"></small></span>
+    </div>
+    <form method="post" action="" class="form-grid" id="friend-remark-form" autocomplete="off">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <input type="hidden" name="expected" id="fr-expected" value="" />
+      <label class="full-row"><span>好友备注</span><input type="text" name="remark" id="fr-input" maxlength="255" placeholder="输入备注名，留空可清空备注" /></label>
+      <div class="full-row remark-modal-error" id="fr-error" role="alert" hidden></div>
+      <div class="full-row remark-modal-actions">
+        <button class="btn" type="submit" id="fr-save">保存备注</button>
+        <button class="btn btn-ghost" type="button" data-modal-close>取消</button>
+        <button class="btn btn-danger-soft btn-small remark-clear-btn" type="button" id="fr-clear" hidden>清空备注</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if dir_can_edit %}<script src="/static/js/friend-remark-modal.js?v=20261227h" defer></script>{% endif %}
 {% endblock %}

@@ -22,7 +22,11 @@
 
   function sync(card, settings) {
     if (!settings) return;
-    card.querySelector("[data-scope-source]").textContent = settings.custom ? "本群已自定义" : "跟随默认";
+    const source = card.querySelector("[data-scope-source]");
+    if (source) {
+      source.textContent = settings.custom ? "本群已自定义" : "跟随默认";
+      if (source.classList.contains("gf-custom-tag")) source.hidden = !settings.custom;
+    }
     card.querySelector("[data-scope-commands]").textContent = settings.triggers.length ? "指令：" + settings.triggers.join("、") : "按消息或插件规则触发";
     card.querySelector("[data-scope-mention]").hidden = !settings.require_mention;
     card.querySelector("[data-scope-config-reset]").hidden = !settings.config_custom;
@@ -49,11 +53,21 @@
     });
     card.addEventListener("autosave:done", function (event) {
       const custom = Boolean(event.detail.response.custom);
-      card.querySelector("[data-scope-source]").textContent = custom ? "本群已自定义" : "跟随默认";
+      const source = card.querySelector("[data-scope-source]");
+      if (source) {
+        source.textContent = custom ? "本群已自定义" : "跟随默认";
+        if (source.classList.contains("gf-custom-tag")) source.hidden = !custom;
+      }
       card.querySelector("[data-scope-all-reset]").hidden = !custom;
-      // 开关即时保存后同步导航计数，无需刷新页面才能看到本群的启用数量。
+      // 开关即时保存后同步导航计数（统一工作台统计核心能力 + 扩展技能合计数）。
       const count = document.querySelector("[data-group-plugin-count]");
-      if (count) count.textContent = document.querySelectorAll("[data-group-plugin-settings] [data-gf-master]:checked").length + "/" + document.querySelectorAll("[data-group-plugin-settings]").length;
+      if (count) {
+        const wb = document.querySelector("[data-gf-workbench]");
+        const scope = wb ? "[data-gf-workbench] [data-gf-card] [data-gf-master]" : "[data-group-plugin-settings] [data-gf-master]";
+        const all = document.querySelectorAll(scope).length;
+        const on = document.querySelectorAll(scope + ":checked").length;
+        count.textContent = on + "/" + all;
+      }
       applyFilter();
     });
     const reset = card.querySelector("[data-scope-config-reset]");

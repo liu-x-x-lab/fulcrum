@@ -1,70 +1,173 @@
 {% extends 'base.html' %}
 {% from '_dashboard_chart.html' import trend_chart %}
 {% from '_identity.html' import identity %}
+{% set ob = onboarding|default(none) %}
+{% set todos = todo_items|default([]) %}
+{% set acct_rows = account_rows|default([]) %}
+{% set rank_accounts = rankings.accounts if (rankings and rankings.accounts is defined) else (rankings.bots if rankings else []) %}
+{% set tid = tenant_id|default(ob.get('tenant_id', '') if ob is mapping else '') %}
+{% set status_tone_map = {'success': 'chip-success', 'danger': 'badge-error', 'warning': 'badge-warning', 'muted': 'chip-muted'} %}
+
 {% block hero_actions %}
 <span class="page-meta">统计窗口 · 近 24 小时</span>
 {% endblock %}
+
 {% block content %}
-{# 首屏指标合并为单一细线网格带，关键异常仅在非零时着危险色。 #}
+{# 层 1：顶部动态新手引导卡（老用户满 4 步或已点「暂不提示」时由 JS 保持 0 渲染） #}
+{% if ob %}
+{% set ob_done = ob.get('all_done', false) %}
+{% set ob_current = ob.get('current_step', none) %}
+{% set ob_completed = ob.get('completed_count', 0) %}
+{% set ob_total = ob.get('total_count', 4) %}
+{% set ob_percent = ob.get('percent', 0) %}
+<section class="work-surface dash-onboarding" data-dash-onboarding data-tenant-id="{{ tid }}" data-completed-count="{{ ob_completed }}" data-total-count="{{ ob_total }}" data-all-done="{{ 'true' if ob_done else 'false' }}"{% if ob_done %} hidden{% endif %}>
+  <div data-dash-onboarding-incomplete{% if ob_done %} hidden{% endif %}>
+    <div class="dash-onboarding-bar">
+      <div class="dash-onboarding-lead">
+        <span class="dash-mini-progress" aria-hidden="true"><span class="dash-mini-fill" style="width: {{ ob_percent }}%;"></span></span>
+        <span class="dash-onboarding-ratio">新手引导 {{ ob_completed }}/{{ ob_total }}</span>
+        {% if ob_current %}
+        <strong class="dash-onboarding-next">下一步：{{ ob_current.title }}</strong>
+        {% endif %}
+      </div>
+      <div class="dash-onboarding-actions">
+        {% if ob_current and ob_current.action_allowed|default(false) %}
+        <a class="btn btn-small" href="{{ ob_current.action_href }}">{{ ob_current.action_label }}</a>
+        {% elif ob_current %}
+        <span class="ob-disabled-hint">{{ ob_current.action_disabled_hint|default('由企业管理员配置') }}</span>
+        {% endif %}
+        <button type="button" class="ai-text-link" data-onboarding-toggle aria-expanded="false">展开 4 步</button>
+        <button type="button" class="btn btn-ghost btn-small" data-onboarding-dismiss>暂不提示</button>
+      </div>
+    </div>
+    <div class="dash-onboarding-detail" data-onboarding-steps hidden>
+      <div class="ob-step-list is-compact">
+        {% for step in ob.get('steps', []) %}
+        {% set state_cls = 'is-done' if step.done else ('is-current' if step.is_current else 'is-pending') %}
+        <article class="ob-step-item {{ state_cls }}">
+          <span class="ob-step-badge" aria-hidden="true">{% if step.done %}<span class="i i-check"></span>{% else %}{{ step.index }}{% endif %}</span>
+          <div class="ob-step-copy">
+            <h3>{{ step.title }}</h3>
+            <p>{{ step.description }}</p>
+          </div>
+          <div class="ob-step-actions">
+            {% if step.done %}
+            <span class="chip chip-success">{{ step.done_label|default('已完成') }}</span>
+            {% elif step.action_allowed|default(false) %}
+            <a class="btn btn-secondary btn-small" href="{{ step.action_href }}">{{ step.action_label }}</a>
+            {% else %}
+            <span class="ob-disabled-hint">{{ step.action_disabled_hint|default('由企业管理员配置') }}</span>
+            {% endif %}
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+      <div class="dash-onboarding-foot">
+        <a class="ai-text-link" href="/account/onboarding">查看玩法速查 →</a>
+      </div>
+    </div>
+  </div>
+  <div class="dash-onboarding-done" data-dash-onboarding-done hidden>
+    <span class="dash-done-lead"><span class="ob-step-badge is-done-inline" aria-hidden="true"><span class="i i-check"></span></span><span>已完成全部 4 步上手配置，机器人已就绪！</span></span>
+    <button type="button" class="btn btn-secondary btn-small" data-onboarding-celebrate-close>知道了</button>
+  </div>
+</section>
+{% endif %}
+
+{# 层 2：今日待办与异常行动条 #}
+{% if todos %}
+<section class="dash-todo-bar is-attention" role="status" aria-live="polite" aria-label="今日待办与异常">
+  <span class="dash-todo-head"><span class="i i-info" aria-hidden="true"></span><strong>待处理</strong></span>
+  <div class="dash-todo-pills">
+    {% for item in todos %}
+      {% if item.href|default('') %}
+      <a class="dash-todo-pill{% if item.tone == 'danger' %} is-danger{% endif %}" href="{{ item.href }}">
+        <span>{{ item.label }}</span>
+        <span class="i i-chevron-right" aria-hidden="true"></span>
+      </a>
+      {% else %}
+      <span class="dash-todo-pill{% if item.tone == 'danger' %} is-danger{% endif %}">{{ item.label }}</span>
+      {% endif %}
+    {% endfor %}
+  </div>
+</section>
+{% else %}
+<section class="dash-todo-bar is-clear" aria-label="运行状态">
+  <span class="dash-clear-lead"><span class="dash-clear-dot" aria-hidden="true"></span><span>一切运行正常 · 暂无待处理异常或审批</span></span>
+  <span class="section-meta">在线账号 {{ ops_snapshot.online_channels }} / {{ ops_snapshot.enabled_channels }}</span>
+</section>
+{% endif %}
+
+{# 层 3：精简可点击下钻 KPI 指标带（4×2 对称网格，内阴影聚焦环防裁切） #}
 <section class="dashboard-overview">
-  <div class="metric-band dashboard-kpi-grid">
-    <div class="metric-item metric-item-primary">
+  <div class="metric-band dashboard-kpi-grid dash-kpi-grid">
+    <a class="metric-item metric-item-primary metric-item-link" href="/messages">
+      <span class="i i-chevron-right metric-item-arrow" aria-hidden="true"></span>
       <span>今日入站</span>
       <strong>{{ dashboard_metrics.inbound_today }}</strong>
       <div class="muted-text">今日 00:00 起</div>
-    </div>
-    <div class="metric-item">
-      <span>24h 入站</span>
-      <strong>{{ dashboard_metrics.inbound_24h }}</strong>
-    </div>
-    <div class="metric-item">
+    </a>
+    <a class="metric-item metric-item-link" href="/messages">
+      <span class="i i-chevron-right metric-item-arrow" aria-hidden="true"></span>
       <span>24h 出站</span>
       <strong>{{ dashboard_metrics.outbound_24h }}</strong>
       <div class="muted-text">成功入库出站</div>
-    </div>
-    <div class="metric-item">
-      <span>活跃机器人</span>
-      <strong>{{ dashboard_metrics.active_bots_24h }}</strong>
+    </a>
+    <a class="metric-item metric-item-link" href="/chatrooms?status=enabled">
+      <span class="i i-chevron-right metric-item-arrow" aria-hidden="true"></span>
+      <span>活跃群组</span>
+      <strong>{{ dashboard_metrics.active_groups_24h }}</strong>
       <div class="muted-text">24h 有消息流动</div>
-    </div>
-    <div class="metric-item">
+    </a>
+    <a class="metric-item metric-item-link" href="/contacts">
+      <span class="i i-chevron-right metric-item-arrow" aria-hidden="true"></span>
       <span>活跃用户</span>
       <strong>{{ dashboard_metrics.active_users_24h }}</strong>
       <div class="muted-text">按发送者去重</div>
-    </div>
-    <div class="metric-item">
-      <span>活跃群组</span>
-      <strong>{{ dashboard_metrics.active_groups_24h }}</strong>
-    </div>
-    <div class="metric-item">
-      <span>插件触发</span>
+    </a>
+    <a class="metric-item metric-item-link" href="/plugins/runtime">
+      <span class="i i-chevron-right metric-item-arrow" aria-hidden="true"></span>
+      <span>技能触发</span>
       <strong>{{ dashboard_metrics.plugin_triggers_24h }}</strong>
       <div class="muted-text">24h 调度次数</div>
-    </div>
-    <div class="metric-item">
-      <span>插件成功率</span>
+    </a>
+    <a class="metric-item metric-item-link" href="/plugins/runtime">
+      <span class="i i-chevron-right metric-item-arrow" aria-hidden="true"></span>
+      <span>技能成功率</span>
       <strong>{{ dashboard_metrics.plugin_success_rate_24h }}%</strong>
-      <div class="muted-text">已执行插件占比</div>
-    </div>
-    <div class="metric-item{% if dashboard_metrics.abnormal_channels %} metric-item-danger{% endif %}">
-      <span>异常渠道</span>
+      <div class="muted-text">已执行技能占比</div>
+    </a>
+    <a class="metric-item metric-item-link{% if dashboard_metrics.abnormal_channels %} metric-item-danger{% endif %}" href="/channels">
+      <span class="i i-chevron-right metric-item-arrow" aria-hidden="true"></span>
+      <span>异常账号</span>
       <strong>{{ dashboard_metrics.abnormal_channels }}</strong>
       <div class="muted-text">启用中状态异常</div>
-    </div>
-    <div class="metric-item{% if dashboard_metrics.open_alerts %} metric-item-danger{% endif %}">
+    </a>
+    <a class="metric-item metric-item-link{% if dashboard_metrics.open_alerts %} metric-item-danger{% endif %}" href="/channels">
+      <span class="i i-chevron-right metric-item-arrow" aria-hidden="true"></span>
       <span>未恢复告警</span>
       <strong>{{ dashboard_metrics.open_alerts }}</strong>
       <div class="muted-text">需关注问题</div>
-    </div>
+    </a>
   </div>
+  <details class="disclosure dash-more-metrics">
+    <summary>更多运行指标</summary>
+    <div class="metric-band metric-band-compact dash-more-grid">
+      <div class="metric-item"><span>24h 入站</span><strong>{{ dashboard_metrics.inbound_24h }}</strong></div>
+      <div class="metric-item"><span>活跃账号</span><strong>{{ dashboard_metrics.active_bots_24h }}</strong></div>
+      <div class="metric-item"><span>在线账号</span><strong>{{ ops_snapshot.online_channels }}</strong></div>
+      <div class="metric-item"><span>最近 24h 错误</span><strong>{{ ops_snapshot.recent_errors_24h }}</strong></div>
+      <div class="metric-item"><span>失败任务</span><strong>{{ ops_snapshot.failed_jobs }}</strong></div>
+      <div class="metric-item"><span>待处理任务</span><strong>{{ ops_snapshot.pending_jobs }}</strong></div>
+    </div>
+  </details>
 </section>
 
+{# 层 4：趋势图与可点击排行榜 #}
 <div class="panel-grid panel-grid-balanced overview-card-grid dashboard-top-grid">
   <section class="page-section">
     <div class="section-head">
-      <div>
-        <h2>入站趋势</h2>
-      </div>
+      <div><h2>入站趋势</h2></div>
       <div class="section-meta">峰值 <strong>{{ trend_series.inbound_chart.max_value }}</strong><span class="meta-sep">·</span>最新 1h <strong>{{ trend_series["items"][-1].inbound if trend_series["items"] else 0 }}</strong></div>
     </div>
     {{ trend_chart(trend_series.inbound_chart, '最近 24 小时入站消息趋势') }}
@@ -72,55 +175,58 @@
 
   <section class="page-section">
     <div class="section-head">
-      <div>
-        <h2>插件使用趋势</h2>
-      </div>
+      <div><h2>技能使用趋势</h2></div>
       <div class="section-meta">峰值 <strong>{{ trend_series.plugin_chart.max_value }}</strong><span class="meta-sep">·</span>最新 1h <strong>{{ trend_series["items"][-1].plugin_trigger if trend_series["items"] else 0 }}</strong></div>
     </div>
-    {{ trend_chart(trend_series.plugin_chart, '最近 24 小时插件触发趋势', 'success') }}
+    {{ trend_chart(trend_series.plugin_chart, '最近 24 小时技能触发趋势', 'success') }}
   </section>
 </div>
 
 <div class="panel-grid panel-grid-balanced overview-card-grid">
   <section class="page-section">
     <div class="section-head">
-      <div>
-        <h2>热门插件</h2>
-      </div>
+      <div><h2>热门技能</h2></div>
+      <a class="text-link" href="/plugins">查看全部</a>
     </div>
     <div class="dashboard-ranking-list">
       {% for item in rankings.plugins %}
-      <div class="dashboard-ranking-row">
-        <div>
-          <strong>{{ item.label }}</strong>
-          <p class="muted-text">{{ item.sub_label or '最近 24 小时' }}</p>
+        {% if item.href|default('') %}
+        <a class="dashboard-ranking-row dash-rank-link" href="{{ item.href }}">
+          <div><strong>{{ item.label }}</strong><p class="muted-text">{{ item.sub_label or '最近 24 小时' }}</p></div>
+          <strong class="ranking-value">{{ item.value }}</strong>
+        </a>
+        {% else %}
+        <div class="dashboard-ranking-row">
+          <div><strong>{{ item.label }}</strong><p class="muted-text">{{ item.sub_label or '最近 24 小时' }}</p></div>
+          <strong class="ranking-value">{{ item.value }}</strong>
         </div>
-        <strong class="ranking-value">{{ item.value }}</strong>
-      </div>
+        {% endif %}
       {% else %}
-      <p class="muted-text">当前还没有插件执行记录。</p>
+      <p class="muted-text">当前还没有技能执行记录。</p>
       {% endfor %}
     </div>
   </section>
 
   <section class="page-section">
     <div class="section-head">
-      <div>
-        <h2>活跃机器人</h2>
-      </div>
-      <a class="text-link" href="/bots">查看全部</a>
+      <div><h2>活跃账号</h2></div>
+      <a class="text-link" href="/channels">查看全部</a>
     </div>
     <div class="dashboard-ranking-list">
-      {% for item in rankings.bots %}
-      <div class="dashboard-ranking-row">
-        <div>
-          <strong>{% if item.href %}<a href="{{ item.href }}">{{ item.label }}</a>{% else %}{{ item.label }}{% endif %}</strong>
-          <p class="muted-text">最近 24 小时入站消息</p>
+      {% for item in rank_accounts %}
+        {% if item.href|default('') and not item.href.startswith('/bots') %}
+        <a class="dashboard-ranking-row dash-rank-link" href="{{ item.href }}">
+          <div><strong>{{ item.label }}</strong><p class="muted-text">最近 24 小时入站消息</p></div>
+          <strong class="ranking-value">{{ item.value }}</strong>
+        </a>
+        {% else %}
+        <div class="dashboard-ranking-row">
+          <div><strong>{{ item.label }}</strong><p class="muted-text">最近 24 小时入站消息</p></div>
+          <strong class="ranking-value">{{ item.value }}</strong>
         </div>
-        <strong class="ranking-value">{{ item.value }}</strong>
-      </div>
+        {% endif %}
       {% else %}
-      <p class="muted-text">当前还没有活跃机器人数据。</p>
+      <p class="muted-text">当前还没有活跃账号数据。</p>
       {% endfor %}
     </div>
   </section>
@@ -129,16 +235,21 @@
 <div class="panel-grid panel-grid-balanced overview-card-grid">
   <section class="page-section">
     <div class="section-head">
-      <div>
-        <h2>活跃用户</h2>
-      </div>
+      <div><h2>活跃用户</h2></div>
     </div>
     <div class="dashboard-ranking-list">
       {% for item in rankings.users %}
-      <div class="dashboard-ranking-row">
-        <div>{{ identity(item.identity) }}</div>
-        <strong class="ranking-value">{{ item.value }}</strong>
-      </div>
+        {% if item.href|default('') %}
+        <a class="dashboard-ranking-row dash-rank-link" href="{{ item.href }}">
+          <div>{{ identity(item.identity) }}</div>
+          <strong class="ranking-value">{{ item.value }}</strong>
+        </a>
+        {% else %}
+        <div class="dashboard-ranking-row">
+          <div>{{ identity(item.identity) }}</div>
+          <strong class="ranking-value">{{ item.value }}</strong>
+        </div>
+        {% endif %}
       {% else %}
       <p class="muted-text">当前还没有活跃用户数据。</p>
       {% endfor %}
@@ -147,16 +258,21 @@
 
   <section class="page-section">
     <div class="section-head">
-      <div>
-        <h2>活跃群组</h2>
-      </div>
+      <div><h2>活跃群组</h2></div>
     </div>
     <div class="dashboard-ranking-list">
       {% for item in rankings.chatrooms %}
-      <div class="dashboard-ranking-row">
-        <div>{{ identity(item.identity) }}</div>
-        <strong class="ranking-value">{{ item.value }}</strong>
-      </div>
+        {% if item.href|default('') %}
+        <a class="dashboard-ranking-row dash-rank-link" href="{{ item.href }}">
+          <div>{{ identity(item.identity) }}</div>
+          <strong class="ranking-value">{{ item.value }}</strong>
+        </a>
+        {% else %}
+        <div class="dashboard-ranking-row">
+          <div>{{ identity(item.identity) }}</div>
+          <strong class="ranking-value">{{ item.value }}</strong>
+        </div>
+        {% endif %}
       {% else %}
       <p class="muted-text">当前还没有活跃群组数据。</p>
       {% endfor %}
@@ -164,66 +280,43 @@
   </section>
 </div>
 
+{# 层 5：账号运行总览（彻底淘汰 /bots 与裸英文状态） #}
 <section class="page-section">
   <div class="section-head">
-    <div>
-      <h2>实时运维态势</h2>
-    </div>
+    <div><h2>账号运行总览</h2></div>
+    <a class="text-link" href="/channels">查看全部</a>
   </div>
-  <div class="metric-band metric-band-compact">
-    <div class="metric-item">
-      <span>在线渠道</span>
-      <strong>{{ ops_snapshot.online_channels }}</strong>
-    </div>
-    <div class="metric-item">
-      <span>异常渠道</span>
-      <strong>{{ ops_snapshot.abnormal_channels }}</strong>
-    </div>
-    <div class="metric-item">
-      <span>最近 24h 错误</span>
-      <strong>{{ ops_snapshot.recent_errors_24h }}</strong>
-    </div>
-    <div class="metric-item">
-      <span>失败任务</span>
-      <strong>{{ ops_snapshot.failed_jobs }}</strong>
-    </div>
-    <div class="metric-item">
-      <span>待处理任务</span>
-      <strong>{{ ops_snapshot.pending_jobs }}</strong>
-    </div>
-    <div class="metric-item">
-      <span>启用渠道</span>
-      <strong>{{ ops_snapshot.enabled_channels }}</strong>
-    </div>
-  </div>
-</section>
-
-<section class="page-section">
-  <div class="section-head">
-    <div>
-      <h2>机器人总览</h2>
-    </div>
-    <a class="text-link" href="/bots">查看全部</a>
-  </div>
+  {% if acct_rows %}
   <div class="table-scroll">
     <table class="table">
-      <thead><tr><th>机器人</th><th class="col-status">状态</th><th class="col-count">渠道</th><th class="col-count">插件</th><th class="col-count">会话</th><th class="col-count">消息</th><th class="col-action">操作</th></tr></thead>
+      <thead><tr><th>账号</th><th class="col-status">状态</th><th class="col-count">技能</th><th class="col-count">群聊</th><th class="col-count">会话</th><th class="col-count">消息</th><th class="col-action">操作</th></tr></thead>
       <tbody>
-        {% for row in bot_rows %}
+        {% for row in acct_rows %}
+        {% set tone_cls = status_tone_map.get(row.status_tone|default('muted'), 'chip-muted') %}
         <tr>
-          <td>{{ row.bot.name }}</td>
-          <td class="col-status"><span class="badge badge-{{ row.bot.status|lower }}">{{ row.bot.status }}</span></td>
-          <td class="col-count">{{ row.channels }}</td>
-          <td class="col-count">{{ row.plugins }}</td>
-          <td class="col-count">{{ row.conversations }}</td>
-          <td class="col-count">{{ row.messages }}</td>
-          <td class="col-action"><a class="btn btn-small" href="/bots/{{ row.bot.id }}">进入机器人</a></td>
+          <td><a class="record-link" href="{{ row.href }}">{{ identity(row.identity, 'sm') }}</a></td>
+          <td class="col-status"><span class="chip {{ tone_cls }}">{{ row.status_label }}</span></td>
+          <td class="col-count">{{ row.plugins|default(0) }}</td>
+          <td class="col-count">{{ row.chatrooms|default(0) }}</td>
+          <td class="col-count">{{ row.conversations|default(0) }}</td>
+          <td class="col-count">{{ row.messages|default(0) }}</td>
+          <td class="col-action"><a class="btn btn-secondary btn-small" href="{{ row.href }}">进入工作台</a></td>
         </tr>
-        {% else %}
-        <tr><td colspan="7" class="empty-state">当前还没有机器人。</td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
+  {% else %}
+  <div class="empty-state">
+    <strong>还没有接入账号</strong>
+    {% if can_manage_admin|default(true) and not (subscription_readonly|default(false)) %}
+    <a class="btn" href="/channels/connect"><span class="i i-plus" aria-hidden="true"></span><span>接入第一个账号</span></a>
+    {% endif %}
+  </div>
+  {% endif %}
 </section>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/dashboard-onboarding.js?v=20261227f" defer></script>
 {% endblock %}

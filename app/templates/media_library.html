@@ -6,9 +6,9 @@
     <summary class="compact-filter-summary"><span>筛选媒体</span>{% if filter_active %}<span class="compact-filter-summary-text">已应用条件</span>{% endif %}</summary>
     <form method="get" action="/media" class="compact-filter-form">
       <label class="compact-filter-field compact-filter-field-query"><span>文件名</span><input name="query" value="{{ filters.query }}" maxlength="100" placeholder="搜索文件名" /></label>
-      <label class="compact-filter-field"><span>类型</span><select name="kind"><option value="">全部类型</option>{% for value, label in kinds.items() %}<option value="{{ value }}"{% if filters.kind == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-      <label class="compact-filter-field"><span>来源</span><select name="source"><option value="">全部来源</option>{% for value, label in sources.items() %}<option value="{{ value }}"{% if filters.source == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-      <label class="compact-filter-field"><span>账号</span><select name="channel_id"><option value="0">全部账号</option>{% for channel in library.channels %}<option value="{{ channel.id }}"{% if filters.channel_id == channel.id %} selected{% endif %}>{{ channel.name }}</option>{% endfor %}</select></label>
+      <label class="compact-filter-field"><span>类型</span><select name="kind" data-auto-submit><option value="">全部类型</option>{% for value, label in kinds.items() %}<option value="{{ value }}"{% if filters.kind == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      <label class="compact-filter-field"><span>来源</span><select name="source" data-auto-submit><option value="">全部来源</option>{% for value, label in sources.items() %}<option value="{{ value }}"{% if filters.source == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      <label class="compact-filter-field"><span>账号</span><select name="channel_id" data-auto-submit><option value="0">全部账号</option>{% for channel in library.channels %}<option value="{{ channel.id }}"{% if filters.channel_id == channel.id %} selected{% endif %}>{{ channel.name }}</option>{% endfor %}</select></label>
       <label class="compact-filter-field"><span>开始日期</span><input type="date" name="start" value="{{ filters.start }}" /></label>
       <label class="compact-filter-field"><span>结束日期</span><input type="date" name="end" value="{{ filters.end }}" /></label>
       <div class="compact-filter-actions"><button class="btn" type="submit">筛选</button><a class="btn btn-secondary" href="/media">重置</a></div>

@@ -1,9 +1,13 @@
 {% extends 'base.html' %}
+{% set relay_can_edit = (can_edit|default(true)) and not (subscription_readonly|default(false)) %}
+{% set usable_count = usable_group_count|default(99) %}
+{% set active_usable_count = active_usable_group_count|default(usable_count) %}
+{% set relay_prereq_blocked = creating_new and usable_count < 2 %}
 {# 跨群聊天管理工作台：左侧统一房间清单，右侧专注配置转发规则、多账号互联群聊与最近转发流水。 #}
 {% block hero_actions %}
 <div class="chip-row">
   <span class="page-meta">共 <strong>{{ rooms|length }}</strong> 个跨群房间</span>
-  {% if can_edit and not creating_new %}
+  {% if relay_can_edit and not creating_new %}
   <a class="btn" href="/chatrooms/relays?new=1#relay-editor"><span class="i i-plus" aria-hidden="true"></span><span>新建跨群房间</span></a>
   {% endif %}
 </div>
@@ -32,7 +36,7 @@
             {%- if room.relay_media %} · 全类型转发{% else %} · 仅文字{% endif -%}
           </p>
         </a>
-        {% if can_edit %}
+        {% if relay_can_edit %}
         <label class="ui-switch ui-switch-small" title="开启或暂停房间「{{ room.name }}」">
           <input type="checkbox" role="switch" aria-label="开启或暂停 {{ room.name }}" data-autosave-url="/chatrooms/relays/{{ room.id }}/toggle"{% if room.is_enabled %} checked{% endif %} />
           <span class="ui-switch-track"></span>
@@ -52,7 +56,7 @@
         {% if not creating_new and active_room %}
         <div class="relay-panel-head-actions">
           <span class="chip {{ 'chip-success' if active_room.is_enabled else 'chip-muted' }}">{{ '已开启' if active_room.is_enabled else '已暂停' }}</span>
-          {% if can_edit %}
+          {% if relay_can_edit %}
           <form method="post" action="/chatrooms/relays/{{ active_room.id }}/delete" data-confirm-mode="confirm" data-confirm-tone="danger" data-confirm-title="删除跨群房间「{{ active_room.name }}」?" data-confirm-message="删除后该房间的跨群转发会立即停止，历史转发记录也会一并清除，不会影响各群原有聊天记录。" data-confirm-confirm-text="删除">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
             <button class="btn btn-small btn-danger-soft" type="submit">删除房间</button>
@@ -62,7 +66,7 @@
         {% endif %}
       </header>
 
-      <form method="post" action="{{ '/chatrooms/relays' if creating_new else '/chatrooms/relays/' ~ active_room.id }}" class="relay-form" data-relay-form>
+      <form method="post" action="{{ '/chatrooms/relays' if creating_new else '/chatrooms/relays/' ~ active_room.id }}" class="relay-form" data-relay-form{% if relay_can_edit %} data-dirty-guard{% endif %}>
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
 
         <div class="relay-section">
@@ -70,11 +74,11 @@
           <div class="gf-inputs">
             <label class="gf-field">
               <span class="gf-field-label">房间名称</span>
-              <input type="text" name="name" value="{{ draft.name }}" maxlength="100" placeholder="例如：核心交流总群" required{% if not can_edit %} disabled{% endif %} />
+              <input type="text" name="name" value="{{ draft.name }}" maxlength="100" placeholder="例如：核心交流总群" required{% if not relay_can_edit %} disabled{% endif %} />
             </label>
             <label class="gf-field">
               <span class="gf-field-label">转发前缀模板</span>
-              <input type="text" name="prefix_template" value="{{ draft.prefix_template }}" maxlength="200" placeholder="[跨群] {sender} ({group})："{% if not can_edit %} disabled{% endif %} />
+              <input type="text" name="prefix_template" value="{{ draft.prefix_template }}" maxlength="200" placeholder="[跨群] {sender} ({group})："{% if not relay_can_edit %} disabled{% endif %} />
               <small>支持 <code>{sender}</code>（群昵称）与 <code>{group}</code>（来源群名或自定义短名）。</small>
             </label>
           </div>
@@ -83,35 +87,35 @@
             <label class="gf-row config-switch">
               <span class="gf-row-label">不跨群触发指令<small class="field-hint">跳过命令前缀（/ # !）、@机器人及命中群功能/插件的消息，仅在源群本地执行。</small></span>
               <span class="ui-switch ui-switch-small">
-                <input type="checkbox" name="skip_commands" value="1" role="switch"{% if draft.skip_commands %} checked{% endif %}{% if not can_edit %} disabled{% endif %} />
+                <input type="checkbox" name="skip_commands" value="1" role="switch"{% if draft.skip_commands %} checked{% endif %}{% if not relay_can_edit %} disabled{% endif %} />
                 <span class="ui-switch-track"></span>
               </span>
             </label>
             <label class="gf-row config-switch">
               <span class="gf-row-label">完整转发媒体与卡片<small class="field-hint">转发图片、视频、语音、表情、文件与链接卡片；同微桥账号优先原生无损转发。</small></span>
               <span class="ui-switch ui-switch-small">
-                <input type="checkbox" name="relay_media" value="1" role="switch"{% if draft.relay_media %} checked{% endif %}{% if not can_edit %} disabled{% endif %} />
+                <input type="checkbox" name="relay_media" value="1" role="switch"{% if draft.relay_media %} checked{% endif %}{% if not relay_can_edit %} disabled{% endif %} />
                 <span class="ui-switch-track"></span>
               </span>
             </label>
             <label class="gf-row config-switch">
               <span class="gf-row-label">保留引用回复上下文<small class="field-hint">转发引用消息时附带被引用人及原文摘要，避免目标群看不懂上下文。</small></span>
               <span class="ui-switch ui-switch-small">
-                <input type="checkbox" name="relay_quote" value="1" role="switch"{% if draft.relay_quote %} checked{% endif %}{% if not can_edit %} disabled{% endif %} />
+                <input type="checkbox" name="relay_quote" value="1" role="switch"{% if draft.relay_quote %} checked{% endif %}{% if not relay_can_edit %} disabled{% endif %} />
                 <span class="ui-switch-track"></span>
               </span>
             </label>
             <label class="gf-row config-switch">
               <span class="gf-row-label">显示来源群名称<small class="field-hint">关闭后转发头仅保留发送者昵称，适合同主题多群合并视图。</small></span>
               <span class="ui-switch ui-switch-small">
-                <input type="checkbox" name="show_source_group" value="1" role="switch"{% if draft.show_source_group %} checked{% endif %}{% if not can_edit %} disabled{% endif %} />
+                <input type="checkbox" name="show_source_group" value="1" role="switch"{% if draft.show_source_group %} checked{% endif %}{% if not relay_can_edit %} disabled{% endif %} />
                 <span class="ui-switch-track"></span>
               </span>
             </label>
             <label class="gf-row config-switch">
               <span class="gf-row-label">启用本跨群房间<small class="field-hint">关闭后保留房间配置与群列表，但暂停跨群消息转发。</small></span>
               <span class="ui-switch ui-switch-small">
-                <input type="checkbox" name="is_enabled" value="1" role="switch"{% if draft.is_enabled %} checked{% endif %}{% if not can_edit %} disabled{% endif %} />
+                <input type="checkbox" name="is_enabled" value="1" role="switch"{% if draft.is_enabled %} checked{% endif %}{% if not relay_can_edit %} disabled{% endif %} />
                 <span class="ui-switch-track"></span>
               </span>
             </label>
@@ -121,13 +125,38 @@
         <div class="relay-section">
           <div class="relay-section-head">
             <h3>互联群聊（至少选 2 个）</h3>
-            <span class="muted-text" data-relay-selected-count>已选 {{ draft.members_map|length }} 个群</span>
+            <span class="muted-text" id="relay-min-hint" aria-live="polite" data-relay-selected-count>已选 {{ draft.members_map|length }} 个群</span>
           </div>
 
+          {% if relay_prereq_blocked %}
+          <div class="relay-prereq-card" role="status">
+            <div class="relay-prereq-main">
+              <span class="i i-info" aria-hidden="true"></span>
+              <div>
+                <strong>跨群聊天至少需要 2 个可用且未加入其他房间的群聊</strong>
+                <p>当前可用 {{ usable_count }} 个群（其中正常运行 {{ active_usable_count }} 个），请先到群管理开启对应群聊。</p>
+              </div>
+            </div>
+            <a class="btn btn-secondary btn-small" href="/chatrooms"><span class="i i-users" aria-hidden="true"></span><span>前往群管理</span></a>
+          </div>
+          {% endif %}
+
           {% if available_groups %}
-          <div class="relay-account-groups">
+          {% if usable_count >= 2 %}
+          <div class="relay-search-bar">
+            <div class="relay-search-box">
+              <span class="i i-search" aria-hidden="true"></span>
+              <input type="search" id="relay-group-search" placeholder="搜索群名称或所属账号" aria-label="搜索可选群聊" autocomplete="off" />
+            </div>
+            <div class="relay-search-stats" aria-live="polite">
+              <span id="relay-match-stats"></span>
+              <button type="button" class="ai-text-link" id="relay-search-clear" hidden>清空筛选</button>
+            </div>
+          </div>
+          {% endif %}
+          <div class="relay-account-groups relay-account-groups-scroll" data-relay-scroll>
             {% for group in available_groups %}
-            <div class="relay-account-block">
+            <div class="relay-account-block" data-relay-account-block>
               <div class="relay-account-head">
                 <strong>{{ group.channel_name }}</strong>
                 <span class="muted-text">{{ group.bot_name }} · {{ group.channel_type }}{% if not group.channel_enabled %} · 账号已停用{% endif %}</span>
@@ -135,9 +164,9 @@
               <div class="relay-group-rows">
                 {% for chat in group.chatrooms %}
                 {% set picked = draft.members_map.get(chat.id) %}
-                <div class="relay-group-row{% if picked %} is-checked{% endif %}{% if chat.occupied_by_other %} is-occupied{% endif %}" data-relay-row>
+                <div class="relay-group-row{% if picked %} is-checked{% endif %}{% if chat.occupied_by_other %} is-occupied{% endif %}" data-relay-row data-search-text="{{ (chat.name ~ ' ' ~ group.channel_name ~ ' ' ~ group.bot_name)|lower }}">
                   <label class="relay-group-pick">
-                    <input type="checkbox" name="chatroom_ids" value="{{ chat.id }}" data-relay-check{% if picked %} checked{% endif %}{% if chat.occupied_by_other or not can_edit %} disabled{% endif %} />
+                    <input type="checkbox" name="chatroom_ids" value="{{ chat.id }}" data-relay-check{% if picked %} checked{% endif %}{% if chat.occupied_by_other or not relay_can_edit %} disabled{% endif %} />
                     <span class="relay-group-name">
                       <strong>{{ chat.name }}</strong>
                       <small>
@@ -149,9 +178,9 @@
                   </label>
                   {% if not chat.occupied_by_other %}
                   <div class="relay-group-opts" data-relay-opts{% if not picked %} hidden{% endif %}>
-                    <label class="relay-dir-flag"><input type="checkbox" name="send_{{ chat.id }}" value="1"{% if not picked or picked.can_send %} checked{% endif %}{% if not can_edit %} disabled{% endif %} /><span>可发</span></label>
-                    <label class="relay-dir-flag"><input type="checkbox" name="recv_{{ chat.id }}" value="1"{% if not picked or picked.can_receive %} checked{% endif %}{% if not can_edit %} disabled{% endif %} /><span>可收</span></label>
-                    <input class="relay-alias-input" type="text" name="alias_{{ chat.id }}" value="{{ picked.alias if picked else '' }}" maxlength="80" placeholder="短群名（可选）"{% if not can_edit %} disabled{% endif %} />
+                    <label class="relay-dir-flag"><input type="checkbox" name="send_{{ chat.id }}" value="1"{% if not picked or picked.can_send %} checked{% endif %}{% if not relay_can_edit %} disabled{% endif %} /><span>可发</span></label>
+                    <label class="relay-dir-flag"><input type="checkbox" name="recv_{{ chat.id }}" value="1"{% if not picked or picked.can_receive %} checked{% endif %}{% if not relay_can_edit %} disabled{% endif %} /><span>可收</span></label>
+                    <input class="relay-alias-input" type="text" name="alias_{{ chat.id }}" value="{{ picked.alias if picked else '' }}" maxlength="80" placeholder="短群名（可选）"{% if not relay_can_edit %} disabled{% endif %} />
                   </div>
                   {% endif %}
                 </div>
@@ -160,7 +189,11 @@
             </div>
             {% endfor %}
           </div>
-          {% else %}
+          <div class="relay-search-empty" id="relay-search-empty" hidden>
+            <span id="relay-search-empty-text"></span>
+            <button type="button" class="ai-text-link" id="relay-search-reset">清空搜索</button>
+          </div>
+          {% elif not relay_prereq_blocked %}
           <div class="tr-inline-empty">
             <strong>暂无可用群聊</strong>
             <p>请先在「账号接入」绑定机器人并同步群列表，再回来创建跨群房间。</p>
@@ -168,9 +201,9 @@
           {% endif %}
         </div>
 
-        {% if can_edit and available_groups %}
+        {% if relay_can_edit and available_groups %}
         <footer class="relay-form-foot">
-          <button class="btn" type="submit"><span class="i i-save" aria-hidden="true"></span><span>{{ '创建跨群房间' if creating_new else '保存房间配置' }}</span></button>
+          <button class="btn" type="submit" id="relay-submit-btn" aria-describedby="relay-min-hint"{% if relay_prereq_blocked %} disabled title="至少需要 2 个可用群聊"{% endif %}><span class="i i-save" aria-hidden="true"></span><span>{{ '创建跨群房间' if creating_new else '保存房间配置' }}</span></button>
           {% if creating_new and rooms %}
           <a class="btn btn-secondary" href="/chatrooms/relays?room_id={{ rooms[0].id }}">取消</a>
           {% endif %}
@@ -229,6 +262,15 @@
   var form = document.querySelector("[data-relay-form]");
   if (!form) return;
   var countEl = form.querySelector("[data-relay-selected-count]");
+  var submitBtn = document.getElementById("relay-submit-btn");
+  var searchInput = document.getElementById("relay-group-search");
+  var clearBtn = document.getElementById("relay-search-clear");
+  var resetBtn = document.getElementById("relay-search-reset");
+  var matchStats = document.getElementById("relay-match-stats");
+  var emptyBox = document.getElementById("relay-search-empty");
+  var emptyText = document.getElementById("relay-search-empty-text");
+  var scrollBox = form.querySelector("[data-relay-scroll]");
+  var prereqBlocked = {{ 'true' if relay_prereq_blocked else 'false' }};
 
   function syncRows() {
     var count = 0;
@@ -240,8 +282,74 @@
       row.classList.toggle("is-checked", checked);
       if (opts) opts.hidden = !checked;
     });
-    if (countEl) countEl.textContent = "已选 " + count + " 个群";
+    if (countEl) {
+      if (count < 2) {
+        countEl.textContent = "已选 " + count + " 个群 · 还需至少再选 " + (2 - count) + " 个群";
+      } else {
+        countEl.textContent = "已选 " + count + " 个群";
+      }
+    }
+    if (submitBtn) {
+      submitBtn.disabled = prereqBlocked || count < 2;
+    }
+    applySearch();
   }
+
+  function applySearch() {
+    var raw = searchInput ? searchInput.value : "";
+    var kw = raw.trim().toLowerCase();
+    var allRows = Array.from(form.querySelectorAll("[data-relay-row]"));
+    var total = allRows.length;
+    var matched = 0;
+    var checked = 0;
+
+    allRows.forEach(function (row) {
+      var box = row.querySelector("[data-relay-check]");
+      if (box && box.checked) checked += 1;
+      var text = (row.dataset.searchText || "").toLowerCase();
+      var ok = !kw || text.indexOf(kw) !== -1;
+      row.hidden = !ok;
+      if (ok) matched += 1;
+    });
+
+    form.querySelectorAll("[data-relay-account-block]").forEach(function (block) {
+      var visible = block.querySelector("[data-relay-row]:not([hidden])");
+      block.hidden = !visible;
+    });
+
+    if (clearBtn) clearBtn.hidden = !kw;
+    if (matchStats) {
+      matchStats.textContent = kw
+        ? ("已选 " + checked + " · 匹配 " + matched + " / " + total + " 个群")
+        : ("已选 " + checked + " / 共 " + total + " 个群");
+    }
+    if (scrollBox) scrollBox.hidden = !!kw && matched === 0;
+    if (emptyBox) {
+      var showEmpty = !!kw && matched === 0;
+      emptyBox.hidden = !showEmpty;
+      if (showEmpty && emptyText) emptyText.textContent = "没有匹配「" + raw.trim() + "」的群聊";
+    }
+  }
+
+  if (searchInput) {
+    searchInput.addEventListener("input", applySearch);
+    searchInput.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && searchInput.value) {
+        event.preventDefault();
+        searchInput.value = "";
+        applySearch();
+      }
+    });
+  }
+  [clearBtn, resetBtn].forEach(function (btn) {
+    if (!btn) return;
+    btn.addEventListener("click", function () {
+      if (!searchInput) return;
+      searchInput.value = "";
+      applySearch();
+      searchInput.focus();
+    });
+  });
 
   form.addEventListener("change", function (event) {
     if (event.target && event.target.matches("[data-relay-check]")) syncRows();

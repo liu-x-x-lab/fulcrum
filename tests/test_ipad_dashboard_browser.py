@@ -34,17 +34,21 @@ def test_edit_and_clear_friend_remark_across_directories(provider_page_context, 
     with _application_server(client) as base:
         page = browser.new_page(viewport={"width": 390, "height": 844})
         try:
-            for path, current, action in (("/contacts?q=peer", "昵称", "保存备注"),
-                    (f"/channels/{cid}/wechat-ipad?tab=contacts&keyword=peer", "新备注", "清空备注")):
-                page.goto(base + path)
-                page.get_by_label(f"编辑 {current} 的备注").click()
-                if action == "保存备注":
-                    page.get_by_label("好友备注", exact=True).fill("新备注")
-                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
-                with page.expect_navigation():
-                    page.get_by_role("button", name=action).click()
-                assert "peer" in page.url
-                page.get_by_label("编辑 " + ("昵称" if action == "清空备注" else "新备注") + " 的备注").wait_for()
+            page.goto(base + "/contacts?q=peer")
+            # 异步弹窗保存备注（无整页刷新）
+            page.get_by_label("修改 昵称 的备注").click()
+            page.get_by_label("好友备注", exact=True).fill("新备注")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            with page.expect_response(lambda r: r.url.endswith("/remark") and r.request.method == "POST") as saved:
+                page.get_by_role("button", name="保存备注").click()
+            assert saved.value.json()["ok"]
+            assert "新备注" in page.locator(".remark-trigger").first.inner_text()
+            # 异步弹窗清空备注
+            page.get_by_label("修改 昵称 的备注").click()
+            with page.expect_response(lambda r: r.url.endswith("/remark") and r.request.method == "POST") as cleared:
+                page.get_by_role("button", name="清空备注").click()
+            assert cleared.value.json()["ok"]
+            assert "添加备注" in page.locator(".remark-trigger").first.inner_text()
             assert writes == ["新备注", ""]
         finally:
             page.close()

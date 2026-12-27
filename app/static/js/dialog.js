@@ -26,8 +26,27 @@
 
   let dialog = null;
   let els = null;
-  // 当前挂起的弹窗:{ resolve, matchText }。同一时刻只会有一个。
+  // 当前挂起的弹窗:{ resolve, matchText, returnFocus }。同一时刻只会有一个。
   let pending = null;
+
+  const restoreFocusTo = (target) => {
+    if (!target || typeof target.focus !== "function") return;
+    if (target.isConnected && !target.disabled) {
+      const closedDetails = target.closest && target.closest("details:not([open])");
+      if (closedDetails) {
+        const summary = closedDetails.querySelector(":scope > summary");
+        if (summary && typeof summary.focus === "function" && summary.getClientRects().length > 0) {
+          summary.focus({ preventScroll: true });
+          return;
+        }
+      }
+      if (target.getClientRects && target.getClientRects().length > 0) {
+        try {
+          target.focus({ preventScroll: true });
+        } catch (_err) {}
+      }
+    }
+  };
 
   /** 首次使用时创建弹窗节点,之后复用。 */
   const ensureDialog = () => {
@@ -88,13 +107,20 @@
     pending = null;
     const entered = els["match-input"].value.trim();
     if (dialog.open) dialog.close();
+    restoreFocusTo(current.returnFocus);
     current.resolve(result ? { ok: true, entered } : { ok: false, entered: "" });
   };
 
   const open = (options, { cancelable }) => {
     ensureDialog();
+    const prevFocus = !pending ? document.activeElement : pending.returnFocus;
     // 已有弹窗未处理完时,先按取消收掉,避免 Promise 悬空。
-    if (pending) finish(false);
+    if (pending) {
+      const stale = pending;
+      pending = null;
+      if (dialog.open) dialog.close();
+      stale.resolve({ ok: false, entered: "" });
+    }
     const tone = options.tone === "danger" ? "danger" : "default";
     const matchText = String(options.matchText || "").trim();
 
@@ -124,7 +150,7 @@
     els.confirm.className = "btn" + (tone === "danger" ? " btn-danger" : "");
 
     return new Promise((resolve) => {
-      pending = { resolve, matchText };
+      pending = { resolve, matchText, returnFocus: prevFocus };
       syncConfirmState();
       dialog.showModal();
       // 需要输入时聚焦输入框;危险操作默认聚焦“取消”,防止回车误确认。

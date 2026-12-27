@@ -2,169 +2,385 @@
 {% block back %}<a class="page-back" href="/channels" title="返回账号清单" aria-label="返回账号清单"><span class="i i-arrow-left" aria-hidden="true"></span></a>{% endblock %}
 {% from '_identity.html' import identity %}
 {% from '_account_presence.html' import account_presence %}
-{% macro tone_chip(label, tone) -%}
-<span class="chip {% if tone == 'muted' %}chip-muted{% elif tone == 'success' %}chip-success{% else %}chip-outline{% endif %}">{{ label }}</span>
-{%- endmacro %}
+{% from '_dashboard_chart.html' import trend_chart %}
+
+{% set current_tab = active_tab|default('overview') %}
+{% set t_counts = tab_counts|default({}) %}
+{% set hero_primary = primary_hero_action|default(none) %}
+{% set can_manage = (can_manage_channel|default(false)) and not (subscription_readonly|default(false)) %}
+{% set live = webridge_live|default(none) %}
+{% set device = webridge_device|default(none) %}
+{% set inv_pending = pending_group_invitations|default(0) %}
+{% set friend_pending = pending_friend_requests|default(0) %}
+{% set skills_list = channel_skills|default([]) %}
+{% set groups_data = groups|default(none) %}
+{% set contacts_data = contacts|default(none) %}
+{% set g_preview = group_preview_rows|default(none) %}
+{% set g_full = group_full_url|default('') %}
+{% set c_preview = contact_preview_rows|default(none) %}
+{% set c_full = contact_full_url|default('') %}
+{% set wb_return_to = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
 
 {% block hero_actions %}
 <div class="hero-action-cluster">
-  {% if channel.channel_type == 'wechat_ipad' %}
-  <a class="btn" href="/channels/{{ channel.id }}/wechat-ipad"><span class="i i-external" aria-hidden="true"></span><span>iPad 后台</span></a>
-  <a class="btn btn-secondary" href="/chatrooms?channel_id={{ channel.id }}"><span class="i i-users" aria-hidden="true"></span><span>群管理</span></a>
+  {% if hero_primary %}
+    {% if hero_primary.action|default('') and can_manage %}
+    <form method="post" action="{{ hero_primary.action }}" data-action-feedback>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      {% if hero_primary.command_name|default('') %}<input type="hidden" name="command_name" value="{{ hero_primary.command_name }}" /><input type="hidden" name="args_json" value="{}" />{% endif %}
+      <button class="btn" type="submit"><span class="i i-refresh" aria-hidden="true"></span><span>{{ hero_primary.label }}</span></button>
+    </form>
+    {% elif hero_primary.href|default('') and (hero_primary.kind|default('') not in ('relogin', 'connect_url') or can_manage) %}
+    <a class="btn" href="{{ hero_primary.href }}"><span class="i {{ 'i-link' if hero_primary.kind|default('') == 'connect_url' else 'i-refresh' }}" aria-hidden="true"></span><span>{{ hero_primary.label }}</span></a>
+    {% endif %}
+  {% elif channel.channel_type == 'wechat_ipad' and can_manage %}
+  <a class="btn" href="/channels/{{ channel.id }}/wechat-ipad/login-session"><span class="i i-refresh" aria-hidden="true"></span><span>重新登录</span></a>
+  {% elif channel.channel_type == 'wechat_webridge' and can_manage %}
+  <a class="btn" href="/channels/connect?channel_id={{ channel.id }}"><span class="i i-link" aria-hidden="true"></span><span>{{ '查看连接地址' if channel.is_enabled else '继续接入' }}</span></a>
+  {% elif channel_chatroom_summary|default(none) and channel_chatroom_summary.sync_action|default('') %}
+  <form method="post" action="{{ channel_chatroom_summary.sync_action }}" data-action-feedback>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+    <button class="btn" type="submit"><span class="i i-refresh" aria-hidden="true"></span><span>{{ channel_chatroom_summary.sync_button_label|default('同步群聊') }}</span></button>
+  </form>
   {% endif %}
-  {% if channel.channel_type == 'wechat_ipad' and can_manage_channel %}
-  <a class="btn btn-secondary" href="/channels/{{ channel.id }}/wechat-ipad/login-session"><span class="i i-refresh" aria-hidden="true"></span><span>重新登录</span></a>
-  {% endif %}
-  {% if can_manage_channel %}
+
+  {% if can_manage %}
   <button class="btn btn-secondary" type="button" data-modal-open="edit-channel-modal"><span class="i i-settings" aria-hidden="true"></span><span>账号设置</span></button>
   {% endif %}
-  {% if channel.channel_type == 'wechat_webridge' %}
-  {% if can_manage_channel %}<a class="btn btn-secondary" href="/channels/connect?channel_id={{ channel.id }}">{% if channel.is_enabled %}查看连接地址{% else %}继续接入{% endif %}</a>{% endif %}
-  <a class="btn" href="/channels/{{ channel.id }}/wechat-webridge"><span class="i i-external" aria-hidden="true"></span><span>微桥后台</span></a>
-  <a class="btn btn-secondary" href="/chatrooms?channel_id={{ channel.id }}"><span class="i i-users" aria-hidden="true"></span><span>群管理</span></a>
-  {% endif %}
+
+  <details class="nav-more ch-more-menu">
+    <summary class="btn btn-secondary btn-icon" aria-label="更多操作" title="更多操作"><span class="i i-more" aria-hidden="true"></span></summary>
+    <div class="nav-popover ch-more-panel">
+      {% if channel.channel_type != 'wechat_ipad' %}
+      <form method="post" action="/channels/{{ channel.id }}/health-check" data-action-feedback>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <button class="nav-popover-link ch-menu-btn" type="submit">检查连接</button>
+      </form>
+      {% endif %}
+      {% if channel.channel_type == 'wechat_webridge' %}
+      <form method="post" action="/channels/{{ channel.id }}/wechat-webridge/command" data-action-feedback>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <input type="hidden" name="command_name" value="friends_all" />
+        <input type="hidden" name="args_json" value="{}" />
+        <button class="nav-popover-link ch-menu-btn" type="submit">同步好友</button>
+      </form>
+      <form method="post" action="/channels/{{ channel.id }}/wechat-webridge/command" data-action-feedback>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <input type="hidden" name="command_name" value="official_accounts" />
+        <input type="hidden" name="args_json" value="{}" />
+        <button class="nav-popover-link ch-menu-btn" type="submit">同步公众号</button>
+      </form>
+      <a class="nav-popover-link" href="/chatrooms/invitations?channel_id={{ channel.id }}&amp;return_to={{ wb_return_to|urlencode }}">入群邀请{% if inv_pending > 0 %} <span class="btn-count-badge" aria-label="待处理 {{ inv_pending }} 条">{{ inv_pending }}</span>{% endif %}</a>
+      {% if can_manage and (not hero_primary or hero_primary.kind|default('') != 'connect_url') %}
+      <a class="nav-popover-link" href="/channels/connect?channel_id={{ channel.id }}">{{ '查看连接地址' if channel.is_enabled else '继续接入' }}</a>
+      {% endif %}
+      {% elif channel.channel_type == 'wechat_ipad' and can_manage %}
+      <form method="post" action="/channels/{{ channel.id }}/wechat-ipad/sync-contacts" data-action-feedback>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <button class="nav-popover-link ch-menu-btn" type="submit">同步好友</button>
+      </form>
+      <a class="nav-popover-link" href="/channels/{{ channel.id }}/wechat-ipad/login-session">重新扫码登录</a>
+      {% elif channel.channel_type == 'workwechat' %}
+      <form method="post" action="/channels/{{ channel.id }}/workwechat/sync-contacts" data-action-feedback>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <button class="nav-popover-link ch-menu-btn" type="submit">同步联系人</button>
+      </form>
+      {% elif channel.channel_type == 'wechat_gugatool' and can_manage %}
+      <form method="post" action="/channels/{{ channel.id }}/wechat-gugatool/sync-friends">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <button class="nav-popover-link ch-menu-btn" type="submit">同步好友</button>
+      </form>
+      {% endif %}
+      {% if can_manage %}
+      <form method="post" action="/channels/{{ channel.id }}/toggle">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <button class="nav-popover-link ch-menu-btn{% if channel.is_enabled %} ch-menu-danger{% endif %}" type="submit">{{ '停用账号' if channel.is_enabled else '启用账号' }}</button>
+      </form>
+      {% endif %}
+    </div>
+  </details>
 </div>
 {% endblock %}
 
 {% block content %}
-<section class="work-surface">
+<section class="work-surface ch-identity-surface">
   <div class="toolbar">
-    <div>
+    <div class="ch-identity-lead">
       {{ identity(account, 'lg') }}
+      <span class="section-meta">{{ channel.channel_type|channel_type_label }}</span>
+      <span class="chip {% if channel.is_enabled %}chip-success{% else %}chip-muted{% endif %}">{{ connection.label }}</span>
+      {{ account_presence(presence) }}
     </div>
-    <div class="actions">
-      {# iPad 登录状态由扫码业务流维护，租户详情页不再提供协议级健康检查。 #}
-      {% if channel.channel_type != 'wechat_ipad' %}
-      <form method="post" action="/channels/{{ channel.id }}/health-check" data-action-feedback><input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-        <button class="btn btn-secondary" type="submit"><span class="i i-activity" aria-hidden="true"></span><span>检查连接</span></button>
-      </form>
+  </div>
+  <div class="ch-summary-strip">
+    <span>{{ '运行中' if channel.is_enabled else '已停用' }}</span>
+    <span class="meta-sep" aria-hidden="true">·</span>
+    <span>{% if binding and binding.status == 'active' %}已占用 1 个额度{% else %}未占用额度{% endif %} · 剩余 <strong>{{ quota.remaining if quota else '-' }}</strong></span>
+    {% if live and live.last_seen_at %}
+    <span class="meta-sep" aria-hidden="true">·</span>
+    <span>最近心跳 {{ live.last_seen_at|bj_time }}</span>
+    {% elif wechat_ipad_overview|default(none) and wechat_ipad_overview.last_heartbeat_at_display|default('') %}
+    <span class="meta-sep" aria-hidden="true">·</span>
+    <span>最近心跳 {{ wechat_ipad_overview.last_heartbeat_at_display }}</span>
+    {% endif %}
+  </div>
+  {% if quota_error %}<p class="notice-card notice-card-danger top-gap" aria-live="polite">{{ quota_error }}</p>{% endif %}
+</section>
+
+<nav class="chatroom-tabs ch-workbench-tabs" aria-label="账号工作台视图">
+  <a class="{% if current_tab == 'overview' %}active{% endif %}" href="/channels/{{ channel.id }}?tab=overview"{% if current_tab == 'overview' %} aria-current="page"{% endif %}>概览与设备</a>
+  <a class="{% if current_tab == 'skills' %}active{% endif %}" href="/channels/{{ channel.id }}?tab=skills"{% if current_tab == 'skills' %} aria-current="page"{% endif %}><span>已装技能</span><span class="chatroom-tab-count" data-ch-skills-enabled-count>{{ t_counts.skills_enabled|default(0) }}</span></a>
+  <a class="{% if current_tab == 'groups' %}active{% endif %}" href="/channels/{{ channel.id }}?tab=groups"{% if current_tab == 'groups' %} aria-current="page"{% endif %}><span>群聊</span><span class="chatroom-tab-count">{{ t_counts.groups|default(channel_chatroom_summary.total if channel_chatroom_summary|default(none) else 0) }}</span></a>
+  <a class="{% if current_tab == 'contacts' %}active{% endif %}" href="/channels/{{ channel.id }}?tab=contacts"{% if current_tab == 'contacts' %} aria-current="page"{% endif %}><span>好友</span><span class="chatroom-tab-count">{{ t_counts.contacts|default(workwechat_contact_summary.total if workwechat_contact_summary|default(none) else 0) }}</span></a>
+</nav>
+
+{% if current_tab == 'overview' %}
+  {% if channel.channel_type == 'wechat_webridge' and live is not none %}
+  <section class="work-surface" id="device-summary" data-live-url="/channels/{{ channel.id }}/wechat-webridge/live">
+    <div class="ch-live-strip">
+      <div class="ch-live-metrics" aria-live="polite">
+        <strong>iPhone</strong>
+        <span class="chip {% if live.online %}chip-success{% else %}chip-muted{% endif %}" data-live="online">{{ '在线' if live.online else '离线' }}</span>
+        <span class="page-meta" data-live="battery">电量 <strong>{{ (live.battery_percent ~ '%') if live.battery_percent is not none else '-' }}</strong>{% if live.battery_state %} · {{ live.battery_state }}{% endif %}</span>
+        <span class="meta-sep" aria-hidden="true">·</span>
+        <span class="page-meta" data-live="memory">内存 <strong>{{ (live.memory_used_percent ~ '%') if live.memory_used_percent is not none else '-' }}</strong></span>
+        <span class="meta-sep" aria-hidden="true">·</span>
+        <span class="{% if live.pending or live.running %}chip badge-warning{% else %}page-meta{% endif %}" data-live="backlog">积压 {{ live.pending|default(0) }}{% if live.running %} · 执行中 {{ live.running }}{% endif %}</span>
+        <span class="meta-sep" aria-hidden="true">·</span>
+        <span class="{% if live.lag_warn %}chip badge-warning{% else %}page-meta{% endif %}" data-live="lag" title="最近 1 小时消息上报延迟（90% 的消息不超过该秒数）">上报延迟 {{ (live.lag_p90 ~ ' 秒') if live.lag_p90 is not none else '-' }}</span>
+        <span class="meta-sep" aria-hidden="true">·</span>
+        <span class="page-meta" data-live="seen">心跳 {{ live.last_seen_at|bj_time if live.last_seen_at else '-' }}</span>
+      </div>
+      {% if inv_pending > 0 %}
+      <a class="btn btn-secondary btn-small" href="/chatrooms/invitations?channel_id={{ channel.id }}&amp;return_to={{ wb_return_to|urlencode }}"><span class="i i-mail" aria-hidden="true"></span><span>入群邀请</span><span class="btn-count-badge" aria-label="待处理 {{ inv_pending }} 条">{{ inv_pending }}</span></a>
       {% endif %}
-      {% if can_manage_channel %}
-      <form method="post" action="/channels/{{ channel.id }}/toggle">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-        <button class="btn {{ 'btn-danger-soft' if channel.is_enabled else 'btn-secondary' }}" type="submit">{{ '停用账号' if channel.is_enabled else '启用账号' }}</button>
-      </form>
-      {% endif %}
     </div>
-  </div>
-  {# 状态信息压缩为一行标签,避免占用首屏。 #}
-  <div class="chip-row">
-    <span class="chip {% if channel.is_enabled %}chip-success{% else %}chip-muted{% endif %}">{{ connection.label }}</span>
-    {{ account_presence(presence) }}
-    <span class="section-meta">{{ channel.channel_type|channel_type_label }}</span>
-    <span class="section-meta">机器人 <strong>{{ bot_name_map.get(channel.bot_id, '机器人') }}</strong></span>
-    <span class="section-meta">额度 <strong>{{ '已占用' if binding and binding.status == 'active' else '未占用' }}</strong> · 余额 <strong>{{ quota.remaining if quota else '-' }}</strong></span>
-  </div>
-  {% if quota_error %}<p class="notice-card notice-card-danger" aria-live="polite">{{ quota_error }}</p>{% endif %}
-</section>
-
-{% if channel.channel_type == 'wechat_ipad' and wechat_ipad_overview %}
-<section class="work-surface account-business-summary">
-  <div class="toolbar">
-    <div>
-
-      <h2>微信账号</h2>
+    {% if device is not none %}
+    <details class="disclosure ch-device-disclosure">
+      <summary>设备详情与 24 小时趋势</summary>
+      <p class="muted-text top-gap">注册于 {{ device.registered_at|bj_time if device.registered_at else '-' }}</p>
+      <div class="stats-grid compact-grid">
+        {% for item in device.hardware|default([]) %}<div class="metric-item metric-item-text"><span>{{ item.label }}</span><strong class="value-break">{{ item.value }}</strong></div>{% endfor %}
+        {% for item in device.basic|default([]) %}<div class="metric-item metric-item-text"><span>{{ item.label }}</span><strong class="value-break">{{ item.value }}</strong></div>{% endfor %}
+        {% for item in device.fields|default([]) %}<div class="metric-item metric-item-text"><span>{{ item.label }}</span><strong class="value-break">{{ item.value }}</strong></div>{% endfor %}
+      </div>
+      {% if not device.fields|default([]) %}<p class="muted-text">手机尚未上报运行状态，登录、授权与缓存字段会在上报后显示。</p>{% endif %}
+      <div class="panel-grid panel-grid-balanced top-gap">
+        {% if device.lag and device.lag.chart and device.lag.chart['items'] %}<div><h3>消息上报延迟（秒，每小时 p90）</h3>{{ trend_chart(device.lag.chart, '近 24 小时消息上报延迟趋势') }}<p class="muted-text">最近 1 小时 {{ device.lag.recent_count }} 条，p90 {{ device.lag.recent_p90 if device.lag.recent_p90 is not none else '-' }} 秒，最大 {{ device.lag.recent_max if device.lag.recent_max is not none else '-' }} 秒。</p></div>{% endif %}
+        {% if device.pending_chart and device.pending_chart['items'] %}<div><h3>待处理命令</h3>{{ trend_chart(device.pending_chart, '近 24 小时待处理命令趋势') }}</div>{% endif %}
+        {% if device.battery_chart and device.battery_chart['items'] %}<div><h3>电量 %</h3>{{ trend_chart(device.battery_chart, '近 24 小时电量趋势', 'success') }}</div>{% endif %}
+        {% if device.memory_chart and device.memory_chart['items'] %}<div><h3>系统内存已用 %</h3>{{ trend_chart(device.memory_chart, '近 24 小时系统内存使用趋势') }}</div>{% endif %}
+        {% if device.cache_chart and device.cache_chart['items'] %}<div><h3>缓存消息数</h3>{{ trend_chart(device.cache_chart, '近 24 小时缓存消息趋势', 'success') }}</div>{% endif %}
+        {% if device.event_chart and device.event_chart['items'] %}<div><h3>待上传事件</h3>{{ trend_chart(device.event_chart, '近 24 小时待上传事件趋势') }}</div>{% endif %}
+      </div>
+      <details class="disclosure top-gap">
+        <summary class="muted-text">上报能力列表（{{ device.capability_count|default(0) }} 项）</summary>
+        {% if device.extra|default([]) %}<div class="stats-grid compact-grid top-gap">{% for item in device.extra %}<div class="metric-item metric-item-text"><span>{{ item.label }}</span><strong class="value-break">{{ item.value }}</strong></div>{% endfor %}</div>{% endif %}
+        <p class="muted-text value-break">{{ device.capabilities|join('、') if device.capabilities|default([]) else '暂无能力上报' }}</p>
+      </details>
+    </details>
+    {% endif %}
+  </section>
+  {% elif channel.channel_type == 'wechat_ipad' and wechat_ipad_overview|default(none) %}
+  <section class="work-surface account-business-summary">
+    <div class="toolbar">
+      <div><h2>微信账号</h2></div>
+      {% if can_manage %}<a class="btn btn-secondary btn-small" href="/channels/{{ channel.id }}/wechat-ipad/login-session"><span class="i i-refresh" aria-hidden="true"></span><span>重新扫码登录</span></a>{% endif %}
     </div>
-  </div>
-  <div class="stats-grid compact-grid">
-    <div class="metric-item"><span>登录状态</span><strong>{{ wechat_ipad_overview.login_state_display }}</strong></div>
-    <div class="metric-item"><span>账号昵称</span><strong>{{ wechat_ipad_overview.nickname or channel.name }}</strong></div>
-    <div class="metric-item"><span>微信号</span><strong>{{ wechat_ipad_overview.alias or '-' }}</strong></div>
-    <div class="metric-item"><span>绑定手机</span><strong>{{ wechat_ipad_overview.bind_mobile or '-' }}</strong></div>
-  </div>
-</section>
-{% endif %}
-
-{% if channel.channel_type == 'workwechat' %}
-<section class="work-surface">
-  <div class="toolbar">
-    <div><h2>企业微信账号</h2></div>
-    <div class="actions">
-      <form method="post" action="/channels/{{ channel.id }}/workwechat/sync-chatrooms" data-action-feedback><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><button class="btn btn-secondary" type="submit"><span class="i i-refresh" aria-hidden="true"></span><span>同步群聊</span></button></form>
-      <form method="post" action="/channels/{{ channel.id }}/workwechat/sync-contacts" data-action-feedback><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><button class="btn btn-secondary" type="submit"><span class="i i-refresh" aria-hidden="true"></span><span>同步联系人</span></button></form>
-      <a class="btn btn-ghost" href="/chatrooms?channel_id={{ channel.id }}"><span class="i i-users" aria-hidden="true"></span><span>群管理</span></a>
-      <a class="btn btn-ghost" href="/channels/{{ channel.id }}/workwechat/contacts"><span class="i i-user" aria-hidden="true"></span><span>联系人</span></a>
+    <div class="stats-grid compact-grid">
+      <div class="metric-item"><span>登录状态</span><strong>{{ wechat_ipad_overview.login_state_display }}</strong></div>
+      <div class="metric-item"><span>账号昵称</span><strong>{{ wechat_ipad_overview.nickname or channel.name }}</strong></div>
+      <div class="metric-item"><span>微信号</span><strong>{{ wechat_ipad_overview.alias or '-' }}</strong></div>
+      <div class="metric-item"><span>最近消息同步</span><strong>{{ wechat_ipad_overview.last_message_sync_at_display|default('-') }}</strong></div>
     </div>
-  </div>
-  <div class="stats-grid compact-grid">
-    <div class="metric-item"><span>企业微信客户端</span><strong>{{ channel.provider_node.name if channel.provider_node else '未连接' }}</strong></div>
-    <div class="metric-item"><span>在线账号</span><strong>{{ (channel.provider_account.display_name or channel.provider_account.account_key) if channel.provider_account else '未绑定' }}</strong></div>
-  </div>
-</section>
-{% elif channel.channel_type == 'wechat_winauto' %}
-<section class="work-surface">
-  <div class="toolbar">
-    <div><h2>微信客户端</h2></div>
-    <div class="actions">
-      <form method="post" action="/channels/{{ channel.id }}/wechat-winauto/sync-chatrooms" data-action-feedback><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><button class="btn btn-secondary" type="submit"><span class="i i-refresh" aria-hidden="true"></span><span>同步群聊</span></button></form>
-      <a class="btn btn-ghost" href="/chatrooms?channel_id={{ channel.id }}"><span class="i i-users" aria-hidden="true"></span><span>群管理</span></a>
+    {% if wechat_ipad_overview.last_error|default('') %}
+    <p class="notice-card notice-card-danger top-gap">最近操作异常{% if wechat_ipad_overview.last_error_at_display|default('') %} · {{ wechat_ipad_overview.last_error_at_display }}{% endif %}</p>
+    {% endif %}
+  </section>
+  {% elif channel.channel_type == 'workwechat' %}
+  <section class="work-surface">
+    <div class="toolbar">
+      <div><h2>企业微信账号</h2></div>
+      <div class="actions">
+        <form method="post" action="/channels/{{ channel.id }}/workwechat/sync-contacts" data-action-feedback><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><button class="btn btn-secondary btn-small" type="submit"><span class="i i-refresh" aria-hidden="true"></span><span>同步联系人</span></button></form>
+        <a class="btn btn-ghost btn-small" href="/channels/{{ channel.id }}/workwechat/contacts"><span class="i i-user" aria-hidden="true"></span><span>联系人</span></a>
+      </div>
     </div>
-  </div>
-</section>
-{% elif channel.channel_type == 'wechat_gugatool' %}
-<section class="work-surface">
-  <div class="toolbar">
-    <div><h2>咕嘎助手账号</h2></div>
-    <div class="actions">
-      {% if can_manage_channel %}
+    <div class="stats-grid compact-grid">
+      <div class="metric-item"><span>企业微信客户端</span><strong>{{ channel.provider_node.name if channel.provider_node else '未连接' }}</strong></div>
+      <div class="metric-item"><span>在线账号</span><strong>{{ (channel.provider_account.display_name or channel.provider_account.account_key) if channel.provider_account else '未绑定' }}</strong></div>
+    </div>
+  </section>
+  {% elif channel.channel_type == 'wechat_winauto' %}
+  <section class="work-surface">
+    <div class="toolbar">
+      <div><h2>微信电脑端</h2></div>
+      <form method="post" action="/channels/{{ channel.id }}/wechat-winauto/sync-chatrooms" data-action-feedback><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><button class="btn btn-secondary btn-small" type="submit"><span class="i i-refresh" aria-hidden="true"></span><span>同步群聊</span></button></form>
+    </div>
+  </section>
+  {% elif channel.channel_type == 'wechat_gugatool' %}
+  <section class="work-surface">
+    <div class="toolbar">
+      <div><h2>咕嘎助手账号</h2></div>
+      {% if can_manage %}
       <form method="post" action="/channels/{{ channel.id }}/wechat-gugatool/sync-friends">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-        <button class="btn btn-secondary" type="submit"><span class="i i-refresh" aria-hidden="true"></span><span>同步好友</span></button>
+        <button class="btn btn-secondary btn-small" type="submit"><span class="i i-refresh" aria-hidden="true"></span><span>同步好友</span></button>
       </form>
       {% endif %}
-      <a class="btn btn-ghost" href="/contacts?channel_id={{ channel.id }}"><span class="i i-user" aria-hidden="true"></span><span>好友</span></a>
-      <a class="btn btn-ghost" href="/chatrooms?channel_id={{ channel.id }}"><span class="i i-users" aria-hidden="true"></span><span>群管理</span></a>
     </div>
-  </div>
-  <div class="stats-grid compact-grid">
-    <div class="metric-item"><span>手机端</span><strong>{{ '已连接' if channel.is_enabled else '未连接' }}</strong></div>
-    <div class="metric-item"><span>账号昵称</span><strong>{{ account.name or '-' }}</strong></div>
-  </div>
-  <p class="muted-text top-gap">好友资料由手机端通讯录回传；手机在线时点「同步好友」即可刷新。</p>
-</section>
-{% endif %}
-
-
-{% if channel_chatroom_summary %}
-<section class="work-surface">
-  <div class="toolbar">
-    <div><h2>群聊</h2></div>
-    <div class="actions">
-      {% if channel_chatroom_summary.sync_action %}<form method="post" action="{{ channel_chatroom_summary.sync_action }}" data-action-feedback><input type="hidden" name="csrf_token" value="{{ csrf_token }}" /><button class="btn btn-secondary" type="submit">{{ channel_chatroom_summary.sync_button_label }}</button></form>{% endif %}
-      <a class="btn btn-ghost" href="/chatrooms?channel_id={{ channel.id }}"><span class="i i-chevron-right" aria-hidden="true"></span><span>查看全部</span></a>
+    <div class="stats-grid compact-grid">
+      <div class="metric-item"><span>手机端</span><strong>{{ '已连接' if channel.is_enabled else '未连接' }}</strong></div>
+      <div class="metric-item"><span>账号昵称</span><strong>{{ account.name or '-' }}</strong></div>
     </div>
-  </div>
-  <div class="stats-grid compact-grid">
-    <div class="metric-item"><span>群总数</span><strong>{{ channel_chatroom_summary.total }}</strong></div>
-    <div class="metric-item"><span>已启用管理</span><strong>{{ channel_chatroom_summary.active_chatroom_count }}</strong></div>
-    <div class="metric-item"><span>已有成员</span><strong>{{ channel_chatroom_summary.member_snapshot_chatroom_count }}</strong></div>
-  </div>
-</section>
+  </section>
+  {% endif %}
+
+  <section class="work-surface" id="channel-message-section">
+    <div class="toolbar">
+      <div><h2>消息</h2><p class="muted-text">本账号共 {{ message_total|default(0) }} 条消息，完整记录、检索与发送都在消息中心。</p></div>
+      <a class="btn btn-secondary" href="/messages?channel_id={{ channel.id }}"><span class="i i-message" aria-hidden="true"></span><span>进入消息中心</span></a>
+    </div>
+  </section>
+
+{% elif current_tab == 'skills' %}
+  <section class="work-surface">
+    <div class="section-head">
+      <div>
+        <h2>已装技能</h2>
+        <span class="section-meta" data-ch-skills-summary>已启用 {{ t_counts.skills_enabled|default(0) }} / 共 {{ t_counts.skills_total|default(skills_list|length) }}</span>
+      </div>
+      <a class="btn btn-secondary btn-small" href="/plugins"><span class="i i-puzzle" aria-hidden="true"></span><span>前往插件市场</span></a>
+    </div>
+    {% if skills_list %}
+    <div class="record-list ch-skill-list">
+      {% for skill in skills_list %}
+      {% set missing_fields = skill.missing_required_fields|default([]) %}
+      <article class="ch-skill-row">
+        <div class="ch-skill-main">
+          <div class="ch-skill-title-row">
+            <span class="ch-skill-icon" aria-hidden="true">{{ (skill.name or skill.code or 'P')[:1] }}</span>
+            <strong>{{ skill.name }}</strong>
+            {% if skill.scope_summary|default('') %}<span class="page-meta">{{ skill.scope_summary }}</span>{% endif %}
+            <span class="chip badge-warning" data-ch-skill-missing{% if not missing_fields %} hidden{% endif %}>待补配置</span>
+          </div>
+          {% if skill.description|default('') %}<p class="ch-skill-desc">{{ skill.description }}</p>{% endif %}
+        </div>
+        <div class="ch-skill-actions">
+          <span class="ui-switch ui-switch-small">
+            <input type="checkbox" role="switch" aria-label="启用或停用 {{ skill.name }}" data-ch-skill-toggle data-toggle-url="{{ skill.toggle_url|default('/plugins/toggle-direct') }}" data-csrf-token="{{ csrf_token }}" data-bot-id="{{ channel.bot_id }}" data-plugin-id="{{ skill.plugin_id }}"{% if skill.enabled %} checked{% endif %}{% if not can_manage %} disabled{% endif %} />
+            <span class="ui-switch-track"></span>
+          </span>
+          <a class="btn btn-secondary btn-small" href="{{ skill.config_url|default('/plugins/' ~ skill.plugin_id) }}">配置</a>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state">
+      <strong>还没有可管理的技能</strong>
+      <a class="btn btn-secondary" href="/plugins"><span class="i i-puzzle" aria-hidden="true"></span><span>前往插件市场</span></a>
+    </div>
+    {% endif %}
+  </section>
+
+{% elif current_tab == 'groups' %}
+  {% set group_rows = g_preview if g_preview is not none else (groups_data.rows if (groups_data and groups_data.rows is defined) else (groups_data.get('rows', []) if groups_data is mapping else [])) %}
+  {% set groups_full_url = g_full or (groups_data.full_url if (groups_data and groups_data.full_url is defined) else (groups_data.get('full_url', '') if groups_data is mapping else '')) or ('/chatrooms?channel_id=' ~ channel.id) %}
+  <section class="work-surface">
+    <div class="section-head">
+      <div>
+        <h2>群聊</h2>
+        <span class="section-meta">{{ t_counts.groups|default(channel_chatroom_summary.total if channel_chatroom_summary|default(none) else group_rows|length) }} 个群</span>
+      </div>
+      <div class="actions">
+        {% if channel_chatroom_summary|default(none) and channel_chatroom_summary.sync_action|default('') %}
+        <form method="post" action="{{ channel_chatroom_summary.sync_action }}" data-action-feedback>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <button class="btn btn-secondary btn-small" type="submit"><span class="i i-refresh" aria-hidden="true"></span><span>{{ channel_chatroom_summary.sync_button_label|default('同步群聊') }}</span></button>
+        </form>
+        {% endif %}
+        <a class="btn btn-secondary btn-small" href="{{ groups_full_url }}"><span class="i i-users" aria-hidden="true"></span><span>查看全部</span></a>
+      </div>
+    </div>
+    {% if group_rows %}
+    <div class="record-list ch-summary-list">
+      {% for room in group_rows %}
+      <article class="record-row ch-summary-row">
+        <div class="record-primary">
+          <a class="record-link" href="/channels/{{ channel.id }}/chatrooms/{{ room.id }}">{{ identity(room.identity, 'sm') }}</a>
+          <span class="page-meta">{{ room.member_count|default(0) }} 人</span>
+        </div>
+        <div class="ch-summary-actions">
+          {% if room.is_left|default(false) %}
+          <span class="chip chip-muted">已退出</span>
+          {% elif can_manage %}
+          <select class="ch-mode-select" aria-label="{{ room.identity.name }} 运行模式" data-ch-group-mode data-mode-url="/channels/{{ channel.id }}/chatrooms/{{ room.id }}/management" data-csrf-token="{{ csrf_token }}">
+            <option value="enabled"{% if room.management_status == 'enabled' %} selected{% endif %}>正常运行</option>
+            <option value="disabled"{% if room.management_status == 'disabled' or room.management_status not in ('enabled', 'archived') %} selected{% endif %}>只采集消息</option>
+            <option value="archived"{% if room.management_status == 'archived' %} selected{% endif %}>完全关闭</option>
+          </select>
+          {% else %}
+          <span class="chip {{ 'chip-success' if room.management_status == 'enabled' else 'chip-muted' }}">{{ room.management_label|default('待启用') }}</span>
+          {% endif %}
+          <a class="btn btn-secondary btn-small" href="/channels/{{ channel.id }}/chatrooms/{{ room.id }}">群工作台</a>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state">
+      <strong>暂无群聊资料</strong>
+      <a class="btn btn-secondary" href="{{ groups_full_url }}">进入群管理</a>
+    </div>
+    {% endif %}
+  </section>
+
+{% elif current_tab == 'contacts' %}
+  {% set contact_rows = c_preview if c_preview is not none else (contacts_data.rows if (contacts_data and contacts_data.rows is defined) else (contacts_data.get('rows', []) if contacts_data is mapping else [])) %}
+  {% set contacts_full_url = c_full or (contacts_data.full_url if (contacts_data and contacts_data.full_url is defined) else (contacts_data.get('full_url', '') if contacts_data is mapping else '')) or ('/contacts?channel_id=' ~ channel.id) %}
+  <section class="work-surface">
+    <div class="section-head">
+      <div>
+        <h2>好友</h2>
+        <span class="section-meta">{{ t_counts.contacts|default(workwechat_contact_summary.total if workwechat_contact_summary|default(none) else contact_rows|length) }} 位</span>
+      </div>
+      <div class="actions">
+        {% if channel.channel_type in ('wechat_ipad', 'wechat_webridge') %}
+        <a class="btn btn-secondary btn-small" href="/contacts/requests?channel_id={{ channel.id }}&amp;return_to={{ wb_return_to|urlencode }}"><span>好友申请</span>{% if friend_pending > 0 %}<span class="btn-count-badge" aria-label="待处理 {{ friend_pending }} 条">{{ friend_pending }}</span>{% endif %}</a>
+        {% endif %}
+        {% if channel.channel_type == 'workwechat' %}
+        <a class="btn btn-secondary btn-small" href="/channels/{{ channel.id }}/workwechat/contacts">企业联系人</a>
+        {% endif %}
+        <a class="btn btn-secondary btn-small" href="{{ contacts_full_url }}"><span class="i i-user" aria-hidden="true"></span><span>查看全部</span></a>
+      </div>
+    </div>
+    {% if contact_rows %}
+    <div class="record-list ch-summary-list">
+      {% for contact in contact_rows %}
+      <article class="record-row ch-summary-row">
+        <div class="record-primary">
+          {{ identity(contact.identity, 'sm') }}
+          <span class="page-meta">{% if contact.remark %}{{ contact.remark }} · {% endif %}共同群 {{ contact.group_count|default(0) }}</span>
+        </div>
+        <div class="ch-summary-actions">
+          {% if contact.conversation_id|default(none) %}
+          <a class="btn btn-secondary btn-small" href="/messages?conversation_id={{ contact.conversation_id }}&amp;channel_id={{ channel.id }}&amp;return_to={{ wb_return_to|urlencode }}"><span class="i i-message" aria-hidden="true"></span><span>发消息</span></a>
+          {% endif %}
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state">
+      <strong>暂无好友资料</strong>
+      <a class="btn btn-secondary" href="{{ contacts_full_url }}">进入好友列表</a>
+    </div>
+    {% endif %}
+  </section>
 {% endif %}
 
-{% if workwechat_contact_summary %}
-<section class="work-surface">
-  <div class="toolbar">
-    <div><h2>联系人</h2></div>
-    <a class="btn btn-secondary" href="{{ workwechat_contact_summary.list_url }}"><span class="i i-chevron-right" aria-hidden="true"></span><span>查看全部</span></a>
-  </div>
-  <div class="stats-grid compact-grid">
-    <div class="metric-item"><span>联系人总数</span><strong>{{ workwechat_contact_summary.total }}</strong></div>
-    <div class="metric-item"><span>有效联系人</span><strong>{{ workwechat_contact_summary.active }}</strong></div>
-  </div>
-</section>
-{% endif %}
-
-
-{# 消息记录只在消息中心里有一份:这里给出总数和入口,不再重复一张分页表。 #}
-<section class="work-surface" id="channel-message-section">
-  <div class="toolbar">
-    <div><h2>消息</h2><p class="muted-text">本账号共 {{ message_total }} 条消息，完整记录、检索与发送都在消息中心。</p></div>
-    <a class="btn btn-secondary" href="/messages?channel_id={{ channel.id }}"><span class="i i-message" aria-hidden="true"></span><span>进入消息中心</span></a>
-  </div>
-</section>
-
-{% if can_manage_channel %}
+{% if can_manage %}
 <dialog class="app-modal" id="edit-channel-modal">
   <div class="app-modal-card">
     <div class="app-modal-head">
@@ -188,7 +404,32 @@
         <button class="btn btn-ghost" type="button" data-modal-close><span class="i i-x" aria-hidden="true"></span><span>取消</span></button>
       </div>
     </form>
+    <div class="ch-danger-zone">
+      {% if channel.is_enabled %}
+      <span class="ch-delete-hint">需先停用账号后才可删除（聊天与群记录保留）</span>
+      <button class="btn btn-danger-soft btn-small" type="button" disabled aria-disabled="true"><span class="i i-trash" aria-hidden="true"></span><span>删除账号</span></button>
+      {% else %}
+      <span class="ch-delete-hint">删除后从清单隐藏并释放额度（聊天与群记录保留）</span>
+      <form
+        method="post"
+        action="/channels/{{ channel.id }}/delete"
+        data-confirm-mode="confirm"
+        data-confirm-tone="danger"
+        data-confirm-title="删除账号「{{ account.name }}」？"
+        data-confirm-message="删除后无法在后台恢复，请确认这个账号不再使用。"
+        data-confirm-points="账号会从清单中隐藏，不再上报消息|占用的机器人额度会立即释放|群、成员和聊天记录会保留"
+        data-confirm-confirm-text="删除账号"
+      >
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <button class="btn btn-danger-soft btn-small" type="submit"><span class="i i-trash" aria-hidden="true"></span><span>删除账号</span></button>
+      </form>
+      {% endif %}
+    </div>
   </div>
 </dialog>
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/channel-workbench.js?v=20261227e" defer></script>
 {% endblock %}

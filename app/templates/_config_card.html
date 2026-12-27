@@ -6,14 +6,14 @@
    summary_meta 可选纯排版摘要(如收款笔数与金额), inline_action 可选行内快捷链接(如管理触发规则);
    调用方通过 {% call %} 传入的明细(如收款统计、治理记录)统一收纳进配置面板内部，确保列表行严格等高。 #}
 {% from '_ai_model_picker.html' import model_picker %}
-{% macro config_card(card, action, toggle_url, save_url, summary_meta='') %}
+{% macro config_card(card, action, toggle_url, save_url, summary_meta='', readonly=false) %}
   {% set extra_body = caller()|trim if caller is defined else '' %}
   {% set has_panel = card.sections or extra_body %}
   {# 有配置输入区时以 form 包裹提交；无配置表单项（如触发回复、自动收款、自动下载）改用 article，允许右栏安全内嵌独立子表单。 #}
   {% if card.sections %}
-  <form method="post" action="{{ action }}" class="gf-card chatroom-feature-card{% if card.enabled %} is-on{% endif %}{% if has_panel %} has-panel{% endif %}" data-gf-card data-gf-key="{{ card.key }}"{% if card.has_inputs %} data-gf-save-url="{{ save_url }}"{% endif %}>
+  <form method="post" action="{{ action }}" class="gf-card chatroom-feature-card{% if card.enabled %} is-on{% endif %}{% if has_panel %} has-panel{% endif %}" data-gf-card data-gf-group="features" data-cap-search="{{ (card.name ~ ' ' ~ card.description)|lower }}" data-gf-key="{{ card.key }}"{% if card.has_inputs %} data-gf-save-url="{{ save_url }}"{% endif %}>
   {% else %}
-  <article class="gf-card chatroom-feature-card{% if card.enabled %} is-on{% endif %}{% if has_panel %} has-panel{% endif %}" data-gf-card data-gf-key="{{ card.key }}">
+  <article class="gf-card chatroom-feature-card{% if card.enabled %} is-on{% endif %}{% if has_panel %} has-panel{% endif %}" data-gf-card data-gf-group="features" data-cap-search="{{ (card.name ~ ' ' ~ card.description)|lower }}" data-gf-key="{{ card.key }}">
   {% endif %}
     <header class="gf-head">
       <div class="gf-head-copy"{% if has_panel %} data-gf-toggle-title{% endif %}>
@@ -26,7 +26,7 @@
       <div class="gf-head-actions">
         <label class="gf-master" title="在本群开启或关闭 {{ card.name }}">
           <span class="ui-switch">
-            <input type="checkbox" name="enabled" value="true" role="switch" aria-label="开启或关闭 {{ card.name }}" data-gf-master data-on-text="已开启" data-off-text="未开启" data-autosave-url="{{ toggle_url }}" data-autosave-json='{"field":"enabled"}'{% if card.enabled %} checked{% endif %} />
+            <input type="checkbox" name="enabled" value="true" role="switch" aria-label="开启或关闭 {{ card.name }}" data-gf-master data-on-text="已开启" data-off-text="未开启" data-autosave-url="{{ toggle_url }}" data-autosave-json='{"field":"enabled"}'{% if card.enabled %} checked{% endif %}{% if readonly %} disabled data-ro-locked="true"{% endif %} />
             <span class="ui-switch-track"></span>
           </span>
         </label>
@@ -46,7 +46,28 @@
       </div>
       {% if card.sections %}
       <div class="gf-body">
-        {% if card.key == 'ai_chat' %}{{ model_picker(card.ai_catalog, 'cfg_provider_id', 'cfg_model', card.provider_id, card.model, '对话', card.default_ai_models) }}{% endif %}
+        {% if card.key == 'ai_chat' %}
+        {% set has_custom_model = (card.provider_id or card.model)|default(false) %}
+        {% set default_summary = card.default_ai_summary|default('') %}
+        <details class="disclosure ai-group-override{% if has_custom_model %} is-overridden{% endif %}"{% if has_custom_model %} open{% endif %} data-ai-group-override data-default-summary="{{ default_summary }}">
+          <summary>
+            <span class="ai-group-override-lead">
+              <strong>对话模型</strong>
+              <span class="ai-ref-chip" data-ai-override-badge{% if not has_custom_model %} hidden{% endif %}>已独立指定</span>
+              <span data-ai-override-summary{% if has_custom_model %} hidden{% endif %}>{{ ('沿用全局（' ~ default_summary ~ '）') if default_summary else '沿用全局设置' }}</span>
+            </span>
+            <span class="ai-group-override-cta">单独指定</span>
+          </summary>
+          <div class="ai-group-override-body">
+            {{ model_picker(card.ai_catalog, 'cfg_provider_id', 'cfg_model', card.provider_id, card.model, '对话', card.default_ai_models, disabled=readonly) }}
+            {% if not readonly %}
+            <div class="ai-group-override-actions">
+              <button type="button" class="ai-text-link" data-ai-reset-override{% if not has_custom_model %} hidden{% endif %}>恢复沿用全局</button>
+            </div>
+            {% endif %}
+          </div>
+        </details>
+        {% endif %}
         {% for section in card.sections %}
         <section class="gf-section config-section">
           {% if section.title %}<h4>{{ section.title }}</h4>{% endif %}
@@ -56,7 +77,7 @@
             <label class="gf-row config-switch"{% if field.depends_on %} data-gf-depends="{{ field.depends_on }}"{% endif %}>
               <span class="gf-row-label">{{ field.label }}{% if field.hint %}<small class="field-hint">{{ field.hint }}</small>{% endif %}</span>
               <span class="ui-switch ui-switch-small">
-                <input type="checkbox" name="{{ field.name }}" value="true" role="switch" data-autosave-url="{{ toggle_url }}" data-autosave-json='{"field":"{{ field.key }}"}'{% if field.value %} checked{% endif %} />
+                <input type="checkbox" name="{{ field.name }}" value="true" role="switch" data-autosave-url="{{ toggle_url }}" data-autosave-json='{"field":"{{ field.key }}"}'{% if field.value %} checked{% endif %}{% if readonly %} disabled data-ro-locked="true"{% endif %} />
                 <span class="ui-switch-track"></span>
               </span>
             </label>
@@ -70,18 +91,18 @@
             <label class="gf-field config-field{% if field.kind in ('number', 'time') %} config-field-numeric{% endif %}{% if field.kind in ('number', 'time', 'select') %} config-field-short{% else %} gf-field-wide config-field-wide{% endif %}"{% if field.depends_on %} data-gf-depends="{{ field.depends_on }}"{% endif %}{% if field.show_when %} data-gf-show-when="{{ field.show_when }}" data-gf-show-value="{{ field.show_value }}"{% endif %}{% if field.hidden %} hidden{% endif %}>
               <span class="gf-field-label">{{ field.label }}</span>
               {% if field.kind == 'number' %}
-              <input type="number" name="{{ field.name }}" value="{{ field.value }}"{% if field.minimum is not none %} min="{{ field.minimum }}"{% endif %}{% if field.maximum is not none %} max="{{ field.maximum }}"{% endif %} />
+              <input type="number" name="{{ field.name }}" value="{{ field.value }}"{% if field.minimum is not none %} min="{{ field.minimum }}"{% endif %}{% if field.maximum is not none %} max="{{ field.maximum }}"{% endif %}{% if readonly %} disabled data-ro-locked="true"{% endif %} />
               {% elif field.kind == 'secret' %}
-              <input type="password" name="{{ field.name }}" autocomplete="new-password" placeholder="{{ '已配置，留空则保持不变' if field.configured else '未配置，沿用租户统一设置' }}" />
+              <input type="password" name="{{ field.name }}" autocomplete="new-password" placeholder="{{ '已配置，留空则保持不变' if field.configured else '未配置，沿用租户统一设置' }}"{% if readonly %} disabled data-ro-locked="true"{% endif %} />
               {% elif field.kind == 'textarea' %}
-              <textarea name="{{ field.name }}" rows="4" maxlength="2000">{{ field.value }}</textarea>
+              <textarea name="{{ field.name }}" rows="4" maxlength="2000"{% if readonly %} disabled data-ro-locked="true"{% endif %}>{{ field.value }}</textarea>
               {% elif field.kind == 'select' %}
               {# 下拉只渲染声明选项，使用当前配置标记选中项，保存仍走统一表单。 #}
-              <select name="{{ field.name }}">
+              <select name="{{ field.name }}"{% if readonly %} disabled data-ro-locked="true"{% endif %}>
                 {% for value, label in field.options %}<option value="{{ value }}"{% if field.value == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
               </select>
               {% else %}
-              <input type="text" name="{{ field.name }}" value="{{ field.value }}" />
+              <input type="text" name="{{ field.name }}" value="{{ field.value }}"{% if readonly %} disabled data-ro-locked="true"{% endif %} />
               {% endif %}
               {% if field.hint %}<small>{{ field.hint }}</small>{% endif %}
             </label>
@@ -91,8 +112,8 @@
         </section>
         {% endfor %}
       </div>
-      {# 只有设置区里有文本/数字/密钥输入时才需要保存按钮;开关点一下就已保存。 #}
-      {% if card.has_inputs %}
+      {# 只有设置区里有文本/数字/密钥输入且有写权限时才需要保存按钮。 #}
+      {% if card.has_inputs and not readonly %}
       <footer class="gf-foot">
         <button class="btn" type="submit"><span class="i i-save" aria-hidden="true"></span><span>保存</span></button>
       </footer>

@@ -1,6 +1,9 @@
 {% extends 'base.html' %}
 {% from '_identity.html' import identity %}
 {% from '_account_presence.html' import account_presence %}
+{% set can_manage = can_manage_channel|default(true) %}
+{% set orphans = orphan_bots|default([]) %}
+{% set filter_bot_id = bot_id_filter|default(0) %}
 {% block hero_actions %}
 <div class="hero-action-cluster">
   <a class="btn" href="/channels/connect"><span class="i i-plus" aria-hidden="true"></span><span>接入账号</span></a>
@@ -30,9 +33,8 @@
 <section class="work-surface account-inventory">
   <div class="section-head">
     <div>
-
       <h2>账号清单</h2>
-      <p class="muted-text">在线状态根据最近活动判断</p>
+      <p class="muted-text">{% if filter_bot_id %}当前按关联记录筛选 · <a class="ai-text-link" href="/channels">查看全部账号</a>{% else %}在线状态根据最近活动判断{% endif %}</p>
     </div>
     <a class="btn btn-small btn-secondary btn-icon" href="/channels" title="刷新状态" aria-label="刷新状态"><span class="i i-refresh" aria-hidden="true"></span></a>
   </div>
@@ -51,11 +53,7 @@
           <dd><span class="chip {% if row.channel.is_enabled %}chip-success{% elif row.connection.state == 'failed' %}badge-error{% else %}chip-muted{% endif %}">{{ row.connection.label }}</span></dd>
         </div>
         <div>
-          <dt>机器人</dt>
-          <dd>{{ row.bot_name }}</dd>
-        </div>
-        <div>
-          <dt>机器人在线</dt>
+          <dt>在线状态</dt>
           <dd>{{ account_presence(row.presence) }}</dd>
         </div>
         <div>
@@ -64,22 +62,25 @@
         </div>
       </dl>
       <div class="record-actions">
-        <a class="btn btn-small btn-secondary btn-icon" href="/channels/{{ row.channel.id }}" title="详情" aria-label="详情"><span class="i i-chevron-right" aria-hidden="true"></span></a>
-        {# 只有未启用的账号可以删除:从清单隐藏并释放额度,聊天数据保留。 #}
-        {% if not row.channel.is_enabled %}
-        <form
-          method="post"
-          action="/channels/{{ row.channel.id }}/delete"
-          data-confirm-mode="confirm"
-          data-confirm-tone="danger"
-          data-confirm-title="删除账号「{{ row.identity.name }}」？"
-          data-confirm-message="删除后无法在后台恢复，请确认这个账号不再使用。"
-          data-confirm-points="账号会从清单中隐藏，手机不再向它上报消息|它占用的机器人额度会立即释放|群、成员和聊天记录会保留|同一个微信号暂时不能重新接入"
-          data-confirm-confirm-text="删除账号"
-        >
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-          <button class="btn btn-small btn-danger-soft" type="submit"><span class="i i-trash" aria-hidden="true"></span><span>删除</span></button>
-        </form>
+        <a class="btn btn-small btn-secondary btn-icon" href="/channels/{{ row.channel.id }}" title="进入账号工作台" aria-label="进入账号工作台"><span class="i i-chevron-right" aria-hidden="true"></span></a>
+        {% if can_manage %}
+          {% if not row.channel.is_enabled %}
+          <form
+            method="post"
+            action="/channels/{{ row.channel.id }}/delete"
+            data-confirm-mode="confirm"
+            data-confirm-tone="danger"
+            data-confirm-title="删除账号「{{ row.identity.name }}」？"
+            data-confirm-message="删除后无法在后台恢复，请确认这个账号不再使用。"
+            data-confirm-points="账号会从清单中隐藏，手机不再向它上报消息|它占用的机器人额度会立即释放|群、成员和聊天记录会保留|同一个微信号暂时不能重新接入"
+            data-confirm-confirm-text="删除账号"
+          >
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+            <button class="btn btn-small btn-danger-soft" type="submit"><span class="i i-trash" aria-hidden="true"></span><span>删除</span></button>
+          </form>
+          {% else %}
+          <button class="btn btn-small btn-danger-soft" type="button" disabled aria-disabled="true" title="需先停用账号后才可删除（聊天与群记录保留）"><span class="i i-trash" aria-hidden="true"></span><span>删除</span></button>
+          {% endif %}
         {% endif %}
       </div>
     </article>
@@ -92,4 +93,39 @@
   </div>
   {% endif %}
 </section>
+
+{% if orphans %}
+<details class="disclosure ch-orphan-box" id="orphan-bots">
+  <summary>
+    <span class="ch-orphan-lead"><span class="i i-info" aria-hidden="true"></span><span>发现 {{ orphans|length }} 个未关联账号的闲置记录（占用套餐额度）</span></span>
+    <span class="ch-orphan-cta">查看与清理</span>
+  </summary>
+  <div class="ch-orphan-body">
+    <div class="record-list ch-orphan-list">
+      {% for bot in orphans %}
+      <article class="ch-orphan-row">
+        <div class="ch-orphan-main">
+          <strong>{{ bot.name }}</strong>
+          <span class="page-meta">{{ '占用额度' if bot.occupies_quota|default(false) else '未占用额度' }} · 历史绑定 {{ bot.binding_count|default(0) }}</span>
+        </div>
+        {% if can_manage %}
+        <form
+          method="post"
+          action="{{ bot.release_url|default('/bots/' ~ bot.id ~ '/release-orphan') }}"
+          data-confirm-mode="confirm"
+          data-confirm-tone="danger"
+          data-confirm-title="释放闲置记录「{{ bot.name }}」？"
+          data-confirm-message="仅清理未关联任何账号的闲置记录并释放占用额度。"
+          data-confirm-confirm-text="释放额度"
+        >
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <button class="btn btn-danger-soft btn-small" type="submit">释放额度</button>
+        </form>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
+  </div>
+</details>
+{% endif %}
 {% endblock %}

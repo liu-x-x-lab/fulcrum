@@ -1,22 +1,127 @@
 {% extends 'base.html' %}
-{% block hero_actions %}<a class="btn" href="/channels/connect"><span class="i i-plus" aria-hidden="true"></span><span>接入账号</span></a>{% endblock %}
+{% set ob = onboarding|default({}) %}
+{% set steps = ob.get('steps', []) %}
+{% set completed_count = ob.get('completed_count', 0) %}
+{% set total_count = ob.get('total_count', 4) %}
+{% set percent = ob.get('percent', 0) %}
+{% set all_done = ob.get('all_done', false) %}
+{% set is_readonly = subscription_readonly|default(false) %}
+{% set used_bots = used_bot_count|default(none) %}
+{% set limit_bots = bot_limit|default(subscription.plan.bot_limit if (subscription and subscription.plan) else none) %}
+
+{% block hero_actions %}
+<a class="btn btn-secondary" href="/dashboard">返回总览</a>
+{% endblock %}
+
 {% block content %}
-<section class="page-section">
-  <div class="section-head"><div><h2>当前试用</h2></div></div>
-  {% if subscription %}
-  <dl class="detail-grid">
-    <div><dt>套餐</dt><dd>{{ subscription.plan.name }}</dd></div>
-    <div><dt>机器人额度</dt><dd>{{ subscription.plan.bot_limit }}</dd></div>
-    <div><dt>到期时间</dt><dd>{{ format_time(subscription.expires_at) }}</dd></div>
-  </dl>
-  {% else %}<div class="empty-state"><strong>当前没有可用订阅</strong></div>{% endif %}
+<section class="work-surface ob-plan-bar" aria-label="当前套餐摘要">
+  <div class="ob-plan-facts">
+    {% if subscription and subscription.plan %}
+    <strong>{{ subscription.plan.name }}</strong>
+    <span class="meta-sep" aria-hidden="true">·</span>
+    <span>账号额度 {% if used_bots is not none %}{{ used_bots }} / {{ limit_bots }}{% else %}{{ limit_bots }}{% endif %}</span>
+    <span class="meta-sep" aria-hidden="true">·</span>
+    <span>到期 {{ format_time(subscription.expires_at) }}</span>
+    {% else %}
+    <span class="chip badge-warning">暂无可用订阅</span>
+    {% endif %}
+  </div>
+  <a class="ai-text-link" href="/account/billing">查看套餐与订单</a>
+</section>
+
+{% if is_readonly %}
+<div class="diag-banner" role="status" aria-live="polite">
+  <div class="diag-banner-main">
+    <span class="diag-banner-icon" aria-hidden="true"><span class="i i-info"></span></span>
+    <div class="diag-banner-copy"><span>当前订阅已到期，系统处于只读状态。续费后即可继续配置与启用能力。</span></div>
+  </div>
+  <div class="diag-banner-actions">
+    <a class="btn btn-secondary btn-small diag-fix-btn" href="/account/billing">前往续费</a>
+  </div>
+</div>
+{% endif %}
+
+<section class="page-section ob-checklist-card">
+  <div class="ob-progress-head">
+    <h2>快速上手</h2>
+    <span class="ob-progress-label{% if all_done %} is-complete{% endif %}">已完成 {{ completed_count }} / {{ total_count }} 步</span>
+  </div>
+  <div class="ob-progress-track" role="progressbar" aria-label="快速上手进度" aria-valuemin="0" aria-valuemax="{{ total_count }}" aria-valuenow="{{ completed_count }}">
+    <div class="ob-progress-fill{% if all_done %} is-complete{% endif %}" style="width: {{ percent }}%;"></div>
+  </div>
+  {% if all_done %}
+  <p class="ob-complete-note">已完成全部上手步骤，可随时查阅下方场景速查。</p>
+  {% endif %}
+
+  {% if steps %}
+  <div class="ob-step-list">
+    {% for step in steps %}
+    {% set state_cls = 'is-done' if step.done else ('is-current' if step.is_current else 'is-pending') %}
+    <article class="ob-step-item {{ state_cls }}">
+      <span class="ob-step-badge" aria-hidden="true">{% if step.done %}<span class="i i-check"></span>{% else %}{{ step.index }}{% endif %}</span>
+      <div class="ob-step-copy">
+        <h3>{{ step.title }}</h3>
+        <p>{{ step.description }}</p>
+      </div>
+      <div class="ob-step-actions">
+        {% if step.done %}
+        <span class="chip chip-success">{{ step.done_label|default('已完成') }}</span>
+        {% elif (not is_readonly or step.key == 'first_interaction') and step.action_allowed|default(false) %}
+          {% if step.secondary_label|default('') and step.secondary_allowed|default(false) %}
+          <a class="btn btn-secondary btn-small" href="{{ step.secondary_href }}">{{ step.secondary_label }}</a>
+          {% endif %}
+          <a class="btn{% if not step.is_current %} btn-secondary{% endif %} btn-small" href="{{ step.action_href }}">{{ step.action_label }}</a>
+        {% else %}
+        <span class="ob-disabled-hint">{{ '请先续费恢复使用' if (is_readonly and step.key != 'first_interaction' and step.action_allowed|default(false)) else step.action_disabled_hint|default('由企业管理员配置') }}</span>
+        {% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <strong>开始接入你的第一个账号</strong>
+    {% if not is_readonly %}
+    <a class="btn" href="/channels/connect"><span class="i i-plus" aria-hidden="true"></span><span>接入账号</span></a>
+    {% endif %}
+  </div>
+  {% endif %}
 </section>
 
 <section class="page-section">
-  <div class="section-head"><div><h2>开始使用</h2></div></div>
-  <div class="form-actions-inline">
-    <a class="btn" href="/channels/connect"><span class="i i-plus" aria-hidden="true"></span><span>接入第一个账号</span></a>
-    <a class="btn btn-secondary" href="/account/billing"><span class="i i-eye" aria-hidden="true"></span><span>查看套餐</span></a>
+  <div class="section-head">
+    <h2>常见玩法与排障速查</h2>
+  </div>
+  <div class="ob-guide-grid">
+    <article class="ob-guide-card">
+      <span class="ob-guide-icon" aria-hidden="true"><span class="i i-message"></span></span>
+      <div class="ob-guide-copy">
+        <h3>群聊智能问答与看图</h3>
+        <p>在群里 <code>@机器人</code> 直接提问；引用图片或视频提问即可触发视觉理解（视频限 120 秒）。</p>
+      </div>
+    </article>
+    <article class="ob-guide-card">
+      <span class="ob-guide-icon" aria-hidden="true"><span class="i i-image"></span></span>
+      <div class="ob-guide-copy">
+        <h3>AI 画图与改图</h3>
+        <p>发送 <code>画图 描述</code> 生图，或引用原图发送 <code>改图 要求</code>；需在 AI 助手和目标群开启允许绘图。</p>
+      </div>
+    </article>
+    <article class="ob-guide-card">
+      <span class="ob-guide-icon" aria-hidden="true"><span class="i i-sliders"></span></span>
+      <div class="ob-guide-copy">
+        <h3>按群定制技能与规则</h3>
+        <p>进入群详情「机器人能力」，可单群启停扩展技能、配置触发回复与入群欢迎语。</p>
+      </div>
+    </article>
+    <article class="ob-guide-card">
+      <span class="ob-guide-icon is-warn" aria-hidden="true"><span class="i i-shield"></span></span>
+      <div class="ob-guide-copy">
+        <h3>机器人不回复？3 步速查</h3>
+        <p>打开群详情「机器人能力」顶部查看生效诊断条：① 账号在线 ② 群为正常运行 ③ AI 或技能总开关已开。</p>
+        <a class="ai-text-link" href="/chatrooms">去群管理排查</a>
+      </div>
+    </article>
   </div>
 </section>
 {% endblock %}

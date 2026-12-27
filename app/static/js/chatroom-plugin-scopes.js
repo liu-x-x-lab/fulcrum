@@ -49,7 +49,14 @@
       selectPage.checked = available.length > 0 && selectedHere === available.length;
       selectPage.indeterminate = selectedHere > 0 && selectedHere < available.length;
     }
-    buttons.forEach((button) => { button.disabled = busy || !selected.size; });
+    buttons.forEach((button) => {
+      button.disabled = busy || !selected.size;
+      const baseLabel = button.dataset?.batchLabel || '';
+      if (baseLabel) {
+        const labelEl = button.querySelector?.('[data-batch-label]') || button;
+        labelEl.textContent = selected.size > 0 ? `${baseLabel}（${selected.size} 个群）` : baseLabel;
+      }
+    });
     clear.disabled = busy || !selected.size;
     if (selectMatching) selectMatching.disabled = busy || !matchingIds.length || matchingIds.length > 1000;
     // 只补齐不在当前页的 ID，当前页仍由原生复选框提交，保留普通表单能力。

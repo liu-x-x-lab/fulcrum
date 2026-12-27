@@ -1,26 +1,47 @@
 {% extends 'base.html' %}
 {% block back %}<a class="page-back" href="/plugins" title="返回插件" aria-label="返回插件"><span class="i i-arrow-left" aria-hidden="true"></span></a>{% endblock %}
-{# 插件页:配置是主体。每个绑定的机器人一张卡片(和群功能同一套交互:右侧小箭头展开、开关点击即保存、保存用 fetch 并弹出提示)。
-   编码、版本、作者、适用范围、能力标签这些很少有人看的信息都收进最下面折叠的"技术信息"。 #}
+{% set info = plugin_runtime_info %}
+{% set is_single_account = single_account_mode|default(false) %}
+{% set single_acct = single_account|default(none) %}
+{% set binding_summaries = plugin_binding_summary|default({}) %}
+{% set p_summary = binding_summaries.get(plugin.id, {}) %}
+{% set missing_fields = p_summary.get('missing_required_fields', []) %}
+{% set can_edit = (can_manage_plugins|default(true)) and not (subscription_readonly|default(false)) %}
+{% set focus_binding_id = request.query_params.get('focus_binding', '')|int if request.query_params else 0 %}
 {% block hero_actions %}
 <div class="hero-action-cluster">
   {% if plugin_runtime_info.admin_extension and plugin_runtime_info.admin_extension.enabled %}
     <a class="btn" href="{{ plugin_runtime_info.admin_extension.base_path }}">{{ plugin_runtime_info.admin_extension.title or '进入业务后台' }}</a>
   {% endif %}
-  {% if plugin_runtime_info.supports_execution and bindable_bots %}
-  <button class="btn" type="button" data-modal-open="create-plugin-binding-modal">绑定到机器人</button>
+  {% if is_single_account and single_acct and can_edit and info.supports_execution and not info.manifest_errors %}
+  <label class="pl-quick-toggle">
+    <span data-quick-toggle-label>{{ '已启用' if p_summary.get('single_enabled', false) else '未启用' }}</span>
+    <span class="ui-switch ui-switch-small">
+      <input type="checkbox" role="switch" aria-label="为 {{ single_acct.name }} 启用或停用 {{ plugin.display_name }}" data-plugin-quick-toggle data-toggle-url="/plugins/toggle-direct" data-csrf-token="{{ csrf_token }}" data-bot-id="{{ single_acct.bot_id }}" data-plugin-id="{{ plugin.id }}"{% if p_summary.get('single_enabled', false) %} checked{% endif %} />
+      <span class="ui-switch-track"></span>
+    </span>
+  </label>
+  {% elif info.supports_execution and bindable_bots and can_edit %}
+  <button class="btn" type="button" data-modal-open="create-plugin-binding-modal">绑定到账号</button>
   {% endif %}
   <a class="btn btn-secondary" href="/plugins/runtime">查看全部运行状态</a>
 </div>
 {% endblock %}
 {% block content %}
-{% set info = plugin_runtime_info %}
 {% if plugin.code == 'maibot_adapter' %}<link rel="stylesheet" href="/static/css/maibot-connections.css?v=diagnostics-1" />{% endif %}
 <section class="work-surface">
   <p class="plugin-detail-description">{{ plugin.description or '这个插件暂时还没有补充描述。' }}</p>
   {% if info.manifest_errors or info.manifest_warnings %}
   <div class="chip-row">
     {% if info.manifest_errors %}<span class="chip badge-error">暂不可用</span>{% else %}<span class="chip badge-warning">有提示</span>{% endif %}
+  </div>
+  {% endif %}
+  {% if missing_fields and not info.manifest_errors %}
+  <div class="diag-banner top-gap" role="status" aria-live="polite">
+    <div class="diag-banner-main">
+      <span class="diag-banner-icon" aria-hidden="true"><span class="i i-info"></span></span>
+      <div class="diag-banner-copy"><span>还差必填配置（{{ missing_fields|join('、') }}）即可生效，补齐保存后将自动启用。</span></div>
+    </div>
   </div>
   {% endif %}
   <div class="plugin-usage">
@@ -49,26 +70,27 @@
 {% endif %}
 
 <section class="work-surface">
-  <div class="toolbar"><div><h2>绑定的机器人</h2></div></div>
+  <div class="toolbar"><div><h2>已绑定账号</h2></div></div>
   {% if binding_cards %}
   <div class="gf-list">
   {% for card in binding_cards %}
   {% set item = card.binding %}
   {% set enabled = item.status == 'enabled' %}
   {% set dispatch_view = card.dispatch_view or {} %}
-  <form method="post" action="/plugins/{{ item.id }}/edit" class="gf-card{% if enabled %} is-on{% endif %}" data-gf-card data-gf-key="plugin-binding-{{ item.id }}"{% if plugin.code != 'maibot_adapter' %} data-gf-save-url="/plugins/{{ item.id }}/edit"{% endif %}{% if loop.first %} data-gf-open="1"{% endif %}>
+  <form id="binding-{{ item.id }}" method="post" action="/plugins/{{ item.id }}/edit" class="gf-card{% if enabled %} is-on{% endif %}" data-gf-card data-gf-key="plugin-binding-{{ item.id }}"{% if plugin.code != 'maibot_adapter' %} data-gf-save-url="/plugins/{{ item.id }}/edit"{% if can_edit %} data-dirty-guard{% endif %}{% endif %}{% if loop.first or focus_binding_id == item.id %} data-gf-open="1"{% endif %}>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
     <input type="hidden" name="next" value="/plugins/{{ plugin.id }}" />
+    {% if missing_fields and not enabled %}<input type="hidden" name="auto_enable" value="true" />{% endif %}
     <header class="gf-head">
       <div class="gf-head-copy" data-gf-toggle-title>
-        <h3>{{ bot_name_map.get(item.bot_id, 'Bot') }} (#{{ item.bot_id }})</h3>
+        <h3>{{ bot_name_map.get(item.bot_id, '账号') }}</h3>
         <p>运行态 {{ card.runtime_view.display_status }}{% if card.runtime_view.last_execution_at %} · 最近执行 {{ card.runtime_view.last_execution_at|bj_time }}{% endif %}</p>
       </div>
       <div class="gf-head-actions">
         <label class="gf-master" title="启用或停用这个绑定">
           <span class="gf-master-text" data-gf-state>{{ '已启用' if enabled else '已停用' }}</span>
           <span class="ui-switch">
-            <input type="checkbox" role="switch" aria-label="启用 {{ bot_name_map.get(item.bot_id, 'Bot') }}" data-gf-master data-on-text="已启用" data-off-text="已停用" data-autosave-url="/plugins/{{ item.id }}/toggle" data-autosave-key="enabled" data-autosave-form="{}"{% if enabled %} checked{% endif %} />
+            <input type="checkbox" role="switch" aria-label="启用 {{ bot_name_map.get(item.bot_id, '账号') }}" data-gf-master data-on-text="已启用" data-off-text="已停用" data-autosave-url="/plugins/{{ item.id }}/toggle" data-autosave-key="enabled" data-autosave-form="{}"{% if enabled %} checked{% endif %}{% if not can_edit %} disabled{% endif %} />
             <span class="ui-switch-track"></span>
           </span>
         </label>
@@ -107,50 +129,85 @@
         </section>
         {% endif %}
         <div class="plugin-binding-info">
-          <p class="muted-text">群默认范围：{{ '对所有群开放' if item.group_default_enabled else '仅对单独启用的群开放' }}。可到<a href="/chatrooms/plugin-scopes?plugin_id={{ plugin.id }}">群插件批量管理</a>查看和调整群聊。</p>
+          <p class="muted-text">群默认范围：{{ '对全部运行中的群开放' if item.group_default_enabled else '仅对单独启用的群开放' }}。可到<a href="/chatrooms/plugin-scopes?plugin_id={{ plugin.id }}">群插件批量管理</a>查看和调整群聊。</p>
           <p class="muted-text">最近执行：{{ card.runtime_view.last_execution_at|bj_time if card.runtime_view.last_execution_at else '-' }}　{{ card.runtime_view.last_execution_summary or '' }}</p>
           <p class="muted-text">最近调度：{{ dispatch_view.status or '-' }}{% if dispatch_view.message %}　{{ dispatch_view.message }}{% endif %}　最近重载：{{ item.last_reload_at|bj_time if item.last_reload_at else '-' }}</p>
         </div>
       </div>
+      {% if can_edit %}
       <footer class="gf-foot">
-        {% if plugin.code != 'maibot_adapter' %}<button class="btn" type="submit"><span class="i i-save" aria-hidden="true"></span><span>保存</span></button>{% endif %}
+        {% if plugin.code != 'maibot_adapter' %}<button class="btn" type="submit"><span class="i i-save" aria-hidden="true"></span><span>{{ '保存并启用' if (missing_fields and not enabled) else '保存' }}</span></button>{% endif %}
         {# 重载是另一个表单(HTML 不允许表单嵌套),用 form 属性让这个按钮提交它。 #}
         <button class="btn btn-secondary btn-icon" type="submit" form="reload-binding-{{ item.id }}" title="重载" aria-label="重载"><span class="i i-refresh" aria-hidden="true"></span></button>
-        <button class="btn btn-danger" type="submit" form="unbind-binding-{{ item.id }}">解绑机器人</button>
+        <button class="btn btn-danger-soft" type="submit" form="unbind-binding-{{ item.id }}">解绑账号</button>
       </footer>
+      {% endif %}
     </div>
   </form>
+  {% if can_edit %}
   <form id="reload-binding-{{ item.id }}" method="post" action="/plugins/{{ item.id }}/reload" hidden data-action-feedback>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
     <input type="hidden" name="next" value="/plugins/{{ plugin.id }}" />
   </form>
-  <form id="unbind-binding-{{ item.id }}" method="post" action="/plugins/{{ item.id }}/unbind" hidden data-confirm-mode="confirm" data-confirm-title="解绑机器人？" data-confirm-message="解绑后，此机器人将停止运行该插件，并清除该绑定的群启用设置。历史数据和配置会保留；已经下发的消息无法撤回。" data-confirm-tone="danger" data-confirm-confirm-text="确认解绑">
+  <form id="unbind-binding-{{ item.id }}" method="post" action="/plugins/{{ item.id }}/unbind" hidden data-confirm-mode="confirm" data-confirm-title="解绑账号？" data-confirm-message="解绑后，此账号将停止运行该插件，并清除该绑定的群启用设置。历史数据和配置会保留；已经下发的消息无法撤回。" data-confirm-tone="danger" data-confirm-confirm-text="确认解绑">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
   </form>
+  {% endif %}
   {% endfor %}
   </div>
   {% else %}
-  <p class="muted-text">这个插件还没有绑定到任何机器人。{% if info.supports_execution %}点右上角「绑定到机器人」开始使用。{% endif %}</p>
+  <p class="muted-text">这个插件还没有绑定到任何账号。{% if info.supports_execution and can_edit %}点右上角「{{ '开关' if is_single_account else '绑定到账号' }}」开始使用。{% endif %}</p>
   {% endif %}
 </section>
 
+{% if can_edit %}
 <dialog class="app-modal" id="create-plugin-binding-modal">
   <div class="app-modal-card">
     <div class="app-modal-head">
       <div>
-        <h2>绑定到机器人</h2>
+        <h2>绑定到账号</h2>
       </div>
       <button class="btn btn-secondary app-modal-close" type="button" data-modal-close aria-label="关闭">×</button>
     </div>
     <form method="post" action="/plugins/bind" class="form-grid config-stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
       <input type="hidden" name="plugin_id" value="{{ plugin.id }}" />
-      {# 绑定身份与插件参数分块，避免选择机器人和插件字段出现在同一个无边界的流布局中。 #}
-      <section class="config-section"><h4>绑定设置</h4><div class="config-flow">
-      <label class="config-field config-field-short"><span>机器人</span><select name="bot_id" required>{% for bot in bindable_bots %}<option value="{{ bot.id }}">{{ bot.name }} (#{{ bot.id }})</option>{% endfor %}</select></label>
-      <label class="gf-row switch-field config-switch full-row"><span class="gf-row-label">启用</span><span class="ui-switch"><input type="hidden" name="status" value="disabled" /><input type="checkbox" name="status" value="enabled" role="switch" checked /><span class="ui-switch-track"></span></span></label>
-      <label class="full-row config-field config-field-wide"><span>首次绑定后，是否对所有群开放？</span><select name="group_default_enabled" required><option value="" selected disabled>请选择群开放范围</option><option value="false">否，稍后在群管理中选择群聊</option><option value="true">是，对所有群开放</option></select><small class="muted-text">选“是”会沿用当前全群开放的方式，并包括以后同步的新群；群本身也需要处于正常运行状态。已有绑定的范围不会因保存配置而改变。</small></label>
-      </div></section>
+      <section class="config-section full-row">
+        <h4>选择账号</h4>
+        <div class="pl-account-checklist" data-pl-account-checklist>
+          {% for bot in bindable_bots %}
+          <label class="pl-account-check-item">
+            <input type="checkbox" name="bot_ids" value="{{ bot.id }}"{% if bindable_bots|length == 1 %} checked{% endif %} />
+            <span>{{ bot.name }}</span>
+          </label>
+          {% endfor %}
+        </div>
+        <p class="field-hint pl-account-hint" data-pl-account-hint hidden>请至少选择一个账号</p>
+      </section>
+      <section class="config-section full-row">
+        <h4>群开放范围</h4>
+        <div class="pl-scope-radios" role="radiogroup" aria-label="群开放范围">
+          <label class="pl-scope-radio-card is-selected">
+            <input type="radio" name="group_default_enabled" value="false" checked />
+            <span class="pl-scope-radio-copy">
+              <span class="pl-scope-radio-title"><strong>仅在指定群开启</strong><span class="ai-preset-badge">推荐</span></span>
+              <small>默认不打扰现有群，按需在群内开启</small>
+            </span>
+          </label>
+          <label class="pl-scope-radio-card">
+            <input type="radio" name="group_default_enabled" value="true" />
+            <span class="pl-scope-radio-copy">
+              <span class="pl-scope-radio-title"><strong>对全部运行中的群开放</strong></span>
+              <small>包含后续新同步的群</small>
+            </span>
+          </label>
+        </div>
+      </section>
+      <section class="config-section full-row">
+        <div class="config-flow">
+          <label class="gf-row switch-field config-switch full-row"><span class="gf-row-label">绑定后立即启用</span><span class="ui-switch"><input type="hidden" name="status" value="disabled" /><input type="checkbox" name="status" value="enabled" role="switch" checked /><span class="ui-switch-track"></span></span></label>
+        </div>
+      </section>
       {% with config_view=plugin_config_view %}
         {% include '_plugin_config_form.html' %}
       {% endwith %}
@@ -176,12 +233,13 @@
         </div>
       </section>{% endif %}
       <div class="full-row form-actions-inline">
-        <button class="btn" type="submit">保存绑定</button>
+        <button class="btn" type="submit" data-pl-bind-submit>保存绑定</button>
         <button class="btn btn-ghost" type="button" data-modal-close><span class="i i-x" aria-hidden="true"></span><span>取消</span></button>
       </div>
     </form>
   </div>
 </dialog>
+{% endif %}
 
 <section class="work-surface">
   <details class="disclosure">
@@ -228,8 +286,9 @@
     </div>
   </details>
 </section>
-<script src="/static/js/group-features.js" defer></script>
+<script src="/static/js/group-features.js?v=20261227e" defer></script>
 <script src="/static/js/plugin-delivery-settings.js" defer></script>
 {% if plugin.code == 'maibot_adapter' %}<script src="/static/js/maibot-connections.js?v=wechat-media-1" defer></script>{% endif %}
 <script src="/static/js/proxy-mode-toggle.js" defer></script>
+<script src="/static/js/plugin-quick-actions.js?v=20261227e" defer></script>
 {% endblock %}

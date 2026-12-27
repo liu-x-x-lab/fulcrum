@@ -7,10 +7,11 @@
 </div>
 {% endblock %}
 {% block content %}
+{% set pts_can_edit = (can_edit|default(true)) and not (subscription_readonly|default(false)) %}
 <section class="work-surface">
   <form method="get" action="/points" class="compact-filter-form points-filter">
     <label class="compact-filter-field"><span>群</span>
-      <select name="group_id" onchange="this.form.submit()">
+      <select name="group_id" data-auto-submit>
         {% for item in groups %}<option value="{{ item.id }}" {% if directory.group_id == item.id %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
       </select>
     </label>
@@ -60,6 +61,7 @@
         <span class="contact-card-channel-foot" title="{{ item.group.name }}">{{ item.group.name }}</span>
         {% endif %}
         <div class="compact-card-actions">
+          {% if pts_can_edit %}
           <button class="btn btn-small btn-icon" type="button" data-points-adjust
             data-user-id="{{ item.user_id }}" data-group-id="{{ item.group_id }}"
             data-name="{{ item.identity.name }}" data-wxid="{{ item.identity.external_id if item.identity.show_id else '' }}"
@@ -67,6 +69,7 @@
             data-avatar="{{ item.identity.avatar_url }}" data-initial="{{ item.identity.initial }}"
             data-group-name="{{ item.group.name }}" data-points="{{ item.points }}"
             title="调整积分" aria-label="调整 {{ item.identity.name }} 的积分"><span class="i i-edit" aria-hidden="true"></span></button>
+          {% endif %}
           <a class="btn btn-small btn-secondary btn-icon" href="/points/ledger?group_id={{ item.group_id|urlencode }}&q={{ item.user_id|urlencode }}&return_to={{ current_list_url|urlencode }}" title="查看账单" aria-label="查看 {{ item.identity.name }} 的账单"><span class="i i-wallet" aria-hidden="true"></span></a>
         </div>
       </div>
@@ -80,7 +83,8 @@
 </section>
 
 {# 调整积分弹窗:整页共用一个,点哪一行就把那个人带进来,只需要选方式、填积分和备注。 #}
-<dialog class="app-modal" id="points-adjust-modal" aria-labelledby="points-adjust-title" style="width:min(460px,calc(100vw - 32px));">
+{% if pts_can_edit %}
+<dialog class="app-modal points-adjust-modal" id="points-adjust-modal" aria-labelledby="points-adjust-title">
   <div class="app-modal-card">
     <div class="app-modal-head">
       <div><h2 id="points-adjust-title">调整积分</h2></div>
@@ -101,9 +105,14 @@
         <label class="points-mode-option"><input type="radio" name="mode" value="grant" checked /><span>发放</span></label>
         <label class="points-mode-option"><input type="radio" name="mode" value="deduct" /><span>扣减</span></label>
       </div>
-      <label class="full-row"><span>积分数量</span><input type="number" name="amount" id="pa-amount" min="1" max="1000000" inputmode="numeric" required placeholder="请输入大于 0 的整数" /></label>
+      <div class="full-row pa-quick-chips" id="pa-quick-chips" role="group" aria-label="快捷额片"></div>
+      <label class="full-row"><span>积分数量</span><input type="number" name="amount" id="pa-amount" min="1" max="1000000" step="1" inputmode="numeric" required placeholder="请输入大于 0 的整数" /></label>
+      <div class="full-row pa-preview-bar" id="pa-preview-bar" aria-live="polite">
+        <span class="pa-preview-eq" id="pa-preview-eq">当前 <strong id="pa-prev-cur">0</strong></span>
+        <span class="pa-preview-warn" id="pa-preview-warn" role="alert" hidden></span>
+      </div>
       <label class="full-row"><span>备注(选填,会记在账单里)</span><input name="note" maxlength="200" placeholder="例如:活动奖励" /></label>
-      <div class="full-row form-actions-inline"><button class="btn" type="submit">确认</button><button class="btn btn-ghost" type="button" data-modal-close><span class="i i-x" aria-hidden="true"></span><span>取消</span></button></div>
+      <div class="full-row form-actions-inline"><button class="btn" type="submit" id="pa-submit">确认</button><button class="btn btn-ghost" type="button" data-modal-close><span class="i i-x" aria-hidden="true"></span><span>取消</span></button></div>
     </form>
   </div>
 </dialog>
@@ -112,19 +121,107 @@
     const dialog = document.getElementById("points-adjust-modal");
     if (!dialog) return;
     const $ = (id) => document.getElementById(id);
+    const form = $("points-adjust-form");
+    const amountInput = $("pa-amount");
+    const chipsBox = $("pa-quick-chips");
+    const previewBar = $("pa-preview-bar");
+    const previewEq = $("pa-preview-eq");
+    const previewWarn = $("pa-preview-warn");
+    const submitBtn = $("pa-submit");
+    let currentBalance = 0;
+    let lastTrigger = null;
+
+    const currentMode = () => {
+      const checked = dialog.querySelector('input[name="mode"]:checked');
+      return checked ? checked.value : "grant";
+    };
+
+    const renderChips = () => {
+      const mode = currentMode();
+      const items = mode === "grant"
+        ? [{ label: "+10", val: 10 }, { label: "+50", val: 50 }, { label: "+100", val: 100 }, { label: "+500", val: 500 }]
+        : [{ label: "-10", val: 10 }, { label: "-50", val: 50 }, { label: "-100", val: 100 }];
+      if (mode === "deduct" && currentBalance > 0 && !items.some((x) => x.val === currentBalance)) {
+        items.push({ label: "全部扣清", val: currentBalance });
+      }
+      chipsBox.replaceChildren();
+      const curAmt = Number(amountInput.value || 0);
+      items.forEach((item) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "pa-quick-chip" + (mode === "deduct" ? " is-deduct" : "") + (curAmt === item.val ? " is-active" : "");
+        btn.textContent = item.label;
+        btn.addEventListener("click", () => {
+          amountInput.value = String(item.val);
+          updatePreview();
+          amountInput.focus();
+        });
+        chipsBox.appendChild(btn);
+      });
+    };
+
+    const updatePreview = () => {
+      const mode = currentMode();
+      const raw = amountInput.value.trim();
+      const num = /^\d+$/.test(raw) ? parseInt(raw, 10) : 0;
+      previewBar.classList.remove("is-overdraft");
+      previewWarn.hidden = true;
+      previewWarn.textContent = "";
+      amountInput.removeAttribute("aria-invalid");
+      submitBtn.disabled = false;
+
+      if (!raw || num <= 0) {
+        previewEq.innerHTML = '当前 <strong>' + currentBalance + '</strong>';
+        if (mode === "deduct" && currentBalance <= 0) {
+          previewBar.classList.add("is-overdraft");
+          previewWarn.textContent = "当前积分为 0，无法扣减";
+          previewWarn.hidden = false;
+          submitBtn.disabled = true;
+        }
+        renderChips();
+        return;
+      }
+
+      const next = mode === "grant" ? currentBalance + num : currentBalance - num;
+      const cls = mode === "grant" ? "is-gain" : "is-loss";
+      previewEq.innerHTML = '当前 <strong>' + currentBalance + '</strong> <span class="i i-arrow-right" aria-hidden="true"></span> 调整后 <strong class="pa-preview-next ' + cls + '">' + next + '</strong>';
+      if (mode === "deduct" && next < 0) {
+        previewBar.classList.add("is-overdraft");
+        previewWarn.textContent = currentBalance <= 0 ? "当前积分为 0，无法扣减" : ("余额不足，最多可扣减 " + currentBalance + " 积分");
+        previewWarn.hidden = false;
+        amountInput.setAttribute("aria-invalid", "true");
+        submitBtn.disabled = true;
+      }
+      renderChips();
+    };
+
+    dialog.querySelectorAll('input[name="mode"]').forEach((radio) => {
+      radio.addEventListener("change", updatePreview);
+    });
+    amountInput.addEventListener("input", updatePreview);
+    form.addEventListener("submit", (event) => {
+      if (submitBtn.disabled) event.preventDefault();
+    });
+    dialog.addEventListener("close", () => {
+      if (lastTrigger && lastTrigger.isConnected && typeof lastTrigger.focus === "function") {
+        try { lastTrigger.focus({ preventScroll: true }); } catch (_err) {}
+      }
+      lastTrigger = null;
+    });
+
     document.querySelectorAll("[data-points-adjust]").forEach((button) => {
       button.addEventListener("click", () => {
+        lastTrigger = button;
         const d = button.dataset;
+        currentBalance = parseInt(d.points || "0", 10) || 0;
         $("pa-group").value = d.groupId;
         $("pa-user").value = d.userId;
-        // 每次打开生成新的随机令牌:同一次提交重复点击只记一笔,下一次调整是新令牌。
         $("pa-token").value = (window.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()).replace(/-/g, "");
         $("pa-name").textContent = d.name;
-        // 在弹窗二次核对行同时展示备注/群昵称、微信号/ID 与所在群，避免误发给重名成员。
         $("pa-sub").textContent = [d.secondary, d.handle || d.wxid, d.groupName].filter(Boolean).join(" · ");
-        $("pa-balance").textContent = d.points;
+        $("pa-balance").textContent = String(currentBalance);
         const avatar = $("pa-avatar");
-        avatar.innerHTML = "";
+        avatar.replaceChildren();
         if (d.avatar) {
           const img = document.createElement("img");
           img.src = d.avatar; img.alt = ""; img.referrerPolicy = "no-referrer";
@@ -134,13 +231,15 @@
           span.textContent = d.initial || "?";
           avatar.appendChild(span);
         }
-        $("pa-amount").value = "";
+        amountInput.value = "";
         dialog.querySelector('input[name="note"]').value = "";
         dialog.querySelector('input[name="mode"][value="grant"]').checked = true;
+        updatePreview();
         dialog.showModal();
-        $("pa-amount").focus();
+        amountInput.focus();
       });
     });
   })();
 </script>
+{% endif %}
 {% endblock %}

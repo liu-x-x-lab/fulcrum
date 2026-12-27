@@ -27,7 +27,7 @@
       {% if ch_list|length > 1 %}
       <label class="compact-filter-field">
         <span>账号</span>
-        <select name="channel_id">
+        <select name="channel_id" data-auto-submit>
           <option value="0">全部账号</option>
           {% for ch in ch_list %}
           <option value="{{ ch.id }}"{% if cur_channel_id == ch.id %} selected{% endif %}>{{ ch.name }}{% if not ch.online %}（离线）{% endif %}</option>
@@ -37,7 +37,7 @@
       {% endif %}
       <label class="compact-filter-field">
         <span>状态</span>
-        <select name="status">
+        <select name="status" data-auto-submit>
           <option value=""{% if not cur_status %} selected{% endif %}>全部（{{ c.total|default(0) }}）</option>
           <option value="pending"{% if cur_status == 'pending' %} selected{% endif %}>待处理（{{ c.pending|default(0) }}）</option>
           <option value="done"{% if cur_status == 'done' %} selected{% endif %}>已入群（{{ c.done|default(0) }}）</option>
