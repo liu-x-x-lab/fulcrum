@@ -138,6 +138,6 @@ def test_connection(config: VisionConfig | None) -> tuple[bool, str]:
             user_prompt="请只说出图片的主要颜色。", images=(GenerationImage(buffer.getvalue(), "image/png"),),
             timeout_seconds=VISION_TIMEOUT_SECONDS, max_tokens=512,
         )
-    except PluginTextGenerationError:
-        return False, "图片请求失败，请核对接口、密钥以及模型是否支持图片输入"
+    except PluginTextGenerationError as exc:
+        return False, ai_providers.translate_upstream_error(detail=str(exc), capability="vision")
     return True, f"图片请求成功，模型回复：{result.text[:40]}"

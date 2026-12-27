@@ -321,6 +321,41 @@ def build_schema_view(
     return view
 
 
+def missing_required_config_fields(
+    plugin_code: str | None,
+    raw_config: str | None,
+    *,
+    secret_config: Mapping[str, Any] | None = None,
+) -> list[str]:
+    """返回必填但尚未配置的字段中文标签列表；仅检查存在性，不回显任何值。"""
+
+    schema = get_plugin_config_schema(plugin_code)
+    if not schema:
+        return []
+    current = parse_config_json(raw_config)
+    configured_secrets = dict(secret_config or {})
+    missing: list[str] = []
+    for item in schema.fields:
+        if not item.required:
+            continue
+        if item.sensitive:
+            value = configured_secrets.get(item.name)
+            present = value not in (None, "", [], {})
+        else:
+            value = current.get(item.name, item.default)
+            if isinstance(value, bool):
+                present = True
+            elif isinstance(value, (list, tuple, set, dict)):
+                present = bool(value)
+            elif isinstance(value, str):
+                present = bool(value.strip())
+            else:
+                present = value not in (None, "")
+        if not present:
+            missing.append(str(item.label or item.name))
+    return missing
+
+
 def normalize_config_json(raw_config: str | None) -> str | None:
     normalized = (raw_config or "").strip()
     if not normalized:

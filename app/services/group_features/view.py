@@ -12,7 +12,8 @@ from app.services.group_features.store import get_state, has_saved_state, ipad_r
 from app.services import ai_providers
 
 def build_feature_cards(chatroom: Chatroom, channel_type: str = "", defaults: Mapping[str, bool] | None = None,
-                        *, ai_catalog: list | None = None, default_ai_models: list | None = None) -> list[dict[str, Any]]:
+                        *, ai_catalog: list | None = None, default_ai_models: list | None = None,
+                        default_ai_summary: str = "") -> list[dict[str, Any]]:
     """生成页面渲染用的能力列表:每项含开关状态和按小节分好组、带当前值的配置项。
 
     限定了渠道类型的能力(如自动下载附件)只在对应渠道的群里显示。
@@ -30,19 +31,20 @@ def build_feature_cards(chatroom: Chatroom, channel_type: str = "", defaults: Ma
             enabled = bool(defaults[feature.key])
         fields = [item for item in feature.fields if feature.key != "ai_chat" or item.key not in {"provider_id", "model"}]
         sections = build_sections(fields, config)
-        cards.append(
-            {
-                "key": feature.key,
-                "name": feature.name,
-                "description": feature.description,
-                "enabled": enabled,
-                "sections": sections,
-                # 有文本/数字/密钥输入的设置才需要"保存"按钮;只有开关的设置点一下就已保存。
-                "has_inputs": has_inputs(sections),
-                "ai_catalog": ai_catalog or [], "default_ai_models": default_ai_models or [],
-                "provider_id": config.get("provider_id", ""), "model": config.get("model", ""),
-            }
-        )
+        card = {
+            "key": feature.key,
+            "name": feature.name,
+            "description": feature.description,
+            "enabled": enabled,
+            "sections": sections,
+            # 有文本/数字/密钥输入的设置才需要"保存"按钮;只有开关的设置点一下就已保存。
+            "has_inputs": has_inputs(sections),
+            "ai_catalog": ai_catalog or [], "default_ai_models": default_ai_models or [],
+            "provider_id": config.get("provider_id", ""), "model": config.get("model", ""),
+        }
+        if feature.key == "ai_chat":
+            card["default_ai_summary"] = default_ai_summary
+        cards.append(card)
     return cards
 
 

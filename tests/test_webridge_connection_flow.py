@@ -241,7 +241,10 @@ def test_confirmation_checks_identity_and_csrf_before_binding(bridge_context):
         _assert_unbound(ids, channel_id)
     confirmed = _confirm(bridge_context, channel_id)
     assert confirmed.status_code == 303
-    assert urlsplit(confirmed.headers["location"]).path == f"/channels/{channel_id}"
+    confirm_loc = urlsplit(confirmed.headers["location"])
+    confirm_qs = parse_qs(confirm_loc.query)
+    assert confirm_loc.path == "/channels/connect"
+    assert confirm_qs["channel_id"] == [str(channel_id)] and confirm_qs["completed"] == ["1"]
     with ids["factory"]() as db:
         channel = db.get(Channel, channel_id)
         assert channel.is_enabled and db.get(Bot, channel.bot_id).is_enabled
@@ -280,7 +283,10 @@ def test_deleted_connected_account_can_be_confirmed_again_without_duplicate_bind
         used_before = get_bot_quota(db).used
     old_id, old_address = _start(bridge_context)
     _register(client, old_address)
-    assert urlsplit(_confirm(bridge_context, old_id).headers["location"]).path == f"/channels/{old_id}"
+    old_confirm = _confirm(bridge_context, old_id)
+    assert old_confirm.status_code == 303
+    assert urlsplit(old_confirm.headers["location"]).path == "/channels/connect"
+    assert parse_qs(urlsplit(old_confirm.headers["location"]).query)["completed"] == ["1"]
     with ids["factory"]() as db:
         old_bot_id = db.get(Channel, old_id).bot_id
         binding_id = db.scalar(select(BotBinding.id).where(BotBinding.channel_id == old_id))
@@ -295,7 +301,8 @@ def test_deleted_connected_account_can_be_confirmed_again_without_duplicate_bind
     _register(client, new_address)
     confirmed = _confirm(bridge_context, new_id)
     assert confirmed.status_code == 303
-    assert urlsplit(confirmed.headers["location"]).path == f"/channels/{new_id}"
+    assert urlsplit(confirmed.headers["location"]).path == "/channels/connect"
+    assert parse_qs(urlsplit(confirmed.headers["location"]).query) == {"channel_id": [str(new_id)], "completed": ["1"]}
     assert new_id != old_id
     with tenant_scope(ids["alpha"]), tenant_session(ids["factory"]) as db:
         binding = db.get(BotBinding, binding_id)

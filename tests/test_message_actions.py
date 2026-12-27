@@ -296,7 +296,7 @@ def test_linked_historical_echo_is_hidden_and_removed_from_open_threads(bridge):
     assert latest["preview"] == "第74条消息"
     page = client.get(f"/messages?conversation_id={cid}").text
     assert f'data-id="{mids[-1]}"' not in page
-    assert "消息 74" in page
+    assert re.search(r"消息\s*(?:<strong[^>]*>)?74", page)
 
 
 def test_gugatool_quote_send_uses_native_ids_from_message_snapshot(seeded):  # noqa: F811

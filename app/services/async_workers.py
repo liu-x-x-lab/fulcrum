@@ -110,7 +110,7 @@ def _worker_loop() -> None:
 
 
 def _memory_digest_all_tenants() -> None:
-    from app.services import ai_memory_digest
+    from app.services import ai_memory_digest, ai_memory_dream
 
     for tenant_id in _list_tenant_ids():
         try:
@@ -118,6 +118,10 @@ def _memory_digest_all_tenants() -> None:
                 ai_memory_digest.run_for_tenant()
         except Exception:
             logger.exception("memory digest failed", extra={"tenant_id": tenant_id})
+        try:
+            ai_memory_dream.run_if_due_for_tenant(tenant_id)
+        except Exception:
+            logger.warning("memory dream consolidation failed", extra={"tenant_id": tenant_id})
 
 
 def _run_memory_digest() -> None:

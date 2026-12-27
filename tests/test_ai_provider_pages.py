@@ -270,3 +270,56 @@ def test_saved_connection_and_text_checks_are_distinct(provider_page_context, mo
     assert calls[-1][2]["json_body"]["model"] == "unlisted"
     with ids["factory"]() as db:
         assert db.get(AiProvider, provider_id).revision == 1
+
+
+def test_provider_workbench_source_redirects_and_auto_refresh(provider_page_context, monkeypatch):
+    from urllib.parse import parse_qs, unquote, urlsplit
+
+    client, ids = provider_page_context
+    token = _login(client, "admin")
+
+    def fail_models(_config):
+        raise ValueError("该服务商不支持自动读取模型列表")
+
+    monkeypatch.setattr(ai_providers, "fetch_models", fail_models)
+    save_resp = client.post(
+        "/tenant/ai-providers/save",
+        data=_form(token, source="workbench", auto_refresh="on"),
+        follow_redirects=False,
+    )
+    parsed = urlsplit(save_resp.headers["location"])
+    query = parse_qs(parsed.query)
+    assert save_resp.status_code == 303 and parsed.path == "/tenant/ai"
+    assert query["tab"] == ["providers"] and query["tone"] == ["warning"]
+    assert "模型服务已保存" in unquote(query["notice"][0])
+    with ids["factory"]() as db:
+        provider = db.scalar(select(AiProvider))
+        assert provider is not None
+        provider_id = provider.id
+
+    bad_resp = client.post(
+        "/tenant/ai-providers/save",
+        data=_form(token, name="Kept name", api_base="invalid", source="workbench"),
+    )
+    assert bad_resp.status_code == 200 and "secret-example" not in bad_resp.text and "接口地址必须是" in bad_resp.text
+
+    monkeypatch.setattr(ai_providers, "fetch_models", lambda _cfg: ["m-a", "m-b"])
+    ref_resp = client.post(
+        f"/tenant/ai-providers/{provider_id}/refresh",
+        data={"csrf_token": token, "source": "workbench"},
+        follow_redirects=False,
+    )
+    parsed_ref = urlsplit(ref_resp.headers["location"])
+    assert ref_resp.status_code == 303 and parsed_ref.path == "/tenant/ai"
+    assert parse_qs(parsed_ref.query)["tab"] == ["providers"]
+
+    del_resp = client.post(
+        f"/tenant/ai-providers/{provider_id}/delete",
+        data={"csrf_token": token, "source": "workbench"},
+        follow_redirects=False,
+    )
+    parsed_del = urlsplit(del_resp.headers["location"])
+    assert del_resp.status_code == 303 and parsed_del.path == "/tenant/ai"
+    assert unquote(parse_qs(parsed_del.query)["notice"][0]) == "模型服务已删除"
+    with ids["factory"]() as db:
+        assert db.get(AiProvider, provider_id) is None

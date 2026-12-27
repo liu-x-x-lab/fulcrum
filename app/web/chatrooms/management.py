@@ -4,13 +4,18 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.entities import Channel, Chatroom
+from app.models.entities import BotPlugin, Channel, Chatroom, GroupPluginScope
+from app.services import ai_dispatch
+from app.services.account_presence import build_account_presence
 from app.services.chatroom_invitations import backfill_chatroom_invitations
 from app.services.chatroom_registry import set_chatroom_management_status
 from app.services.crud import get_channel
+from app.services.group_features.ai_chat import get_override as get_ai_chat_override
 from app.services.ops import record_audit
+from app.services.saas_auth import has_tenant_role
 from app.services.task_queue import WORKWECHAT_CLOUD_CONTROL_JOB, enqueue_job
 from app.services.wechat_ipad import sync_wechat_ipad_chatrooms
 from app.services.wechat_ipad.operations import group_notice, group_rename
@@ -29,6 +34,7 @@ from app.services.workwechat_cloud_poll import is_cloud_poll_enabled, notify_clo
 from app.web.auth_common import require_tenant_csrf
 from app.web.channels.definitions import GROUP_SCOPE_CHANNEL_TYPES
 from app.web.shared.access import enforce_role, get_session
+from app.web.shared.group_diagnostics import build_chatroom_diagnostics, management_status_label
 from app.web.shared.urls import preserve_return_to
 from app.web.shared.operations import (
     _completed_operation_response,
@@ -259,7 +265,54 @@ async def update_channel_chatroom_management_action(
             "archived": "本群已完全关闭：不接收、不记录消息，也不触发任何功能",
         }.get(chatroom.management_status, "已将该群标记为待启用")
         if request.headers.get("X-Requested-With") == "fetch":
-            return JSONResponse({"ok": True, "notice": message, "management_status": chatroom.management_status})
+            ai_setting = ai_dispatch.get_ai_setting(db)
+            override = get_ai_chat_override(chatroom)
+            ai_chat_enabled = bool(override.enabled if override.explicit else getattr(ai_setting, "chat_enabled", False))
+            scopes_by_binding = {
+                int(scope.bot_plugin_id): scope
+                for scope in db.scalars(
+                    select(GroupPluginScope).where(
+                        GroupPluginScope.channel_id == channel.id,
+                        GroupPluginScope.chatroom_id == chatroom.id,
+                    )
+                ).all()
+            }
+            binding_rows = []
+            for binding in db.scalars(
+                select(BotPlugin).where(BotPlugin.bot_id == channel.bot_id, BotPlugin.status != "unbound")
+            ).all():
+                scope = scopes_by_binding.get(int(binding.id))
+                # 诊断需比对“本群期望开启”与“账号级总开关已停用”，不能用已被总开关与掉的运行态。
+                group_wants_enabled = bool(scope.enabled) if scope is not None else bool(binding.group_default_enabled)
+                binding_rows.append(
+                    {
+                        "binding_id": int(binding.id),
+                        "plugin_name": binding.plugin.display_name if binding.plugin else f"Plugin #{binding.plugin_id}",
+                        "plugin_code": binding.plugin.code if binding.plugin else "",
+                        "binding_status": binding.status or "",
+                        "group_scope_enabled": group_wants_enabled,
+                    }
+                )
+            presence_state = str(build_account_presence(channel).get("state") or "")
+            diagnostics = build_chatroom_diagnostics(
+                channel,
+                chatroom,
+                ai_ready=ai_dispatch.is_ai_ready(ai_setting),
+                ai_chat_enabled=ai_chat_enabled,
+                bindings=binding_rows,
+                presence_state=presence_state,
+                can_edit=has_tenant_role(user, "operator"),
+            )
+            return JSONResponse(
+                {
+                    "ok": True,
+                    "notice": message,
+                    "management_status": chatroom.management_status,
+                    "management_status_label": management_status_label(chatroom),
+                    "group_running": chatroom.status != "left" and chatroom.management_status == "enabled" and bool(chatroom.is_active),
+                    "diagnostics": diagnostics,
+                }
+            )
         # 列表页行内开关带 next 回到列表;只接受站内路径,防止开放重定向。
         target = next if next.startswith("/") and not next.startswith("//") else f"/channels/{channel_id}/chatrooms/{chatroom_id}"
         separator = "&" if "?" in target else "?"

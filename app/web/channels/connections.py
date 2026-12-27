@@ -13,6 +13,7 @@ from app.services.account_connections import (
     finalize_account_connection,
     verify_account_connection,
 )
+from app.services.account_identity import account_identity
 from app.services.bot_entitlements import BotEntitlementError, get_bot_quota
 from app.services.channel_catalog import require_supported_channel_type
 from app.services.crud import get_channel
@@ -108,6 +109,22 @@ def _account_connection_error_message(code: str) -> str:
     return messages.get(normalized, normalized or "账号连接失败")
 
 
+def _sync_groups_action_for_channel(channel: Channel | None) -> str:
+    """Step 3 冷启动引导页按渠道返回一键同步群聊的 POST 路径（微桥复用工作台命令接口）。"""
+
+    if channel is None:
+        return ""
+    if channel.channel_type == "wechat_webridge":
+        return f"/channels/{channel.id}/wechat-webridge/command"
+    if channel.channel_type == "wechat_ipad":
+        return f"/channels/{channel.id}/wechat-ipad/sync-chatrooms"
+    if channel.channel_type == "workwechat":
+        return f"/channels/{channel.id}/workwechat/sync-chatrooms"
+    if channel.channel_type == "wechat_winauto":
+        return f"/channels/{channel.id}/wechat-winauto/sync-chatrooms"
+    return ""
+
+
 @router.get("/channels/connect", response_class=HTMLResponse)
 async def channel_connect_page(request: Request):
     """按选择平台、连接账号和确认启用三个阶段展示统一接入向导。"""
@@ -134,13 +151,16 @@ async def channel_connect_page(request: Request):
             except ValueError as exc:
                 raise HTTPException(status_code=404, detail="Connection type not found") from exc
         platform_choice = str(request.query_params.get("platform") or "").strip()
+        completed = str(request.query_params.get("completed") or "").strip() == "1"
         connection = _channel_connection_state(channel) if channel is not None else {}
         network_setup = bool(channel is not None and request.query_params.get("network") == "1")
         is_relogin = bool(
             channel is not None
             and (network_setup or request.query_params.get("relogin") == "1")
         )
-        if channel is not None and channel.channel_type == "wechat_gugatool":
+        if channel is not None and completed and channel.is_enabled:
+            stage = "done"
+        elif channel is not None and channel.channel_type == "wechat_gugatool":
             if not guga_connection_url(channel):
                 try:
                     require_tenant_mutation_allowed(require_user(request))
@@ -181,6 +201,9 @@ async def channel_connect_page(request: Request):
             stage=stage,
             requested_type=requested_type,
             channel=channel,
+            account=account_identity(channel) if channel is not None else {},
+            sync_groups_action=_sync_groups_action_for_channel(channel) if stage == "done" else "",
+            sync_groups_is_webridge=bool(stage == "done" and channel is not None and channel.channel_type == "wechat_webridge"),
             connection=connection,
             webridge_url=webridge_connection_url(channel) if channel and channel.channel_type == "wechat_webridge" else "",
             webridge_ws_url=webridge_websocket_url(channel) if channel and channel.channel_type == "wechat_webridge" else "",
@@ -350,6 +373,6 @@ async def channel_connect_finalize_action(
         except AccountConnectionError as exc:
             message = quote(_account_connection_error_message(str(exc)))
             return RedirectResponse(url=f"/channels/connect?channel_id={channel_id}&notice={message}&tone=danger", status_code=303)
-        return RedirectResponse(url=f"/channels/{account.channel.id}?notice={quote('账号已接入')}", status_code=303)
+        return RedirectResponse(url=f"/channels/connect?channel_id={account.channel.id}&completed=1", status_code=303)
     finally:
         db.close()

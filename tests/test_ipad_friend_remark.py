@@ -68,15 +68,16 @@ def test_edit_from_directories_requires_live_binding_and_operator(provider_page_
     path = f"{prefix}/friends/{fid}/remark"
     csrf = _login(client, "operator")
     form = {"expected": "旧备注", "remark": "新备注", "csrf_token": csrf}
-    for page in ("/contacts?q=peer", prefix + "?keyword=peer"):
-        assert f'action="{path}"' in client.get(page).text
+    assert f'data-action="{path}"' in client.get("/contacts?q=peer").text
+    assert 'data-expected="旧备注"' in client.get("/contacts?q=peer").text
+    legacy = client.get(prefix + "?keyword=peer", follow_redirects=False)
+    assert legacy.status_code == 303 and legacy.headers["location"].startswith(f"/channels/{cid}?tab=contacts")
     assert client.post(path, data={**form, "csrf_token": "bad"}).status_code == 403
     assert client.post(f"{prefix}/friends/{foreign_id}/remark", data=form).status_code == 404
     assert not writes
     result = client.post(path, data=form, headers={"accept": "application/json"})
     assert result.json()["ok"] and writes == ["新备注"]
-    for page in ("/contacts?q=peer", prefix + "?keyword=peer"):
-        assert 'name="expected" value="新备注"' in client.get(page).text
+    assert 'data-expected="新备注"' in client.get("/contacts?q=peer").text
     assert not client.post(path, data=form, headers={"accept": "application/json"}).json()["ok"]
     with ids["factory"]() as db:
         db.get(Channel, cid).runtime_info_json = '{"active_wxid":"replacement"}'

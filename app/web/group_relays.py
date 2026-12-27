@@ -23,9 +23,10 @@ from app.services.group_relay import (
 from app.services.group_relay.service import parse_member_specs
 from app.services.ops import record_audit
 from app.services.saas_auth import has_tenant_role
+from app.services.tenant_admin import TenantPolicyError, require_tenant_mutation_allowed
 from app.web.auth_common import require_tenant_csrf
 from app.web.shared.access import enforce_role, get_session, require_user
-from app.web.shared.operations import _csrf_from_header
+from app.web.shared.operations import _csrf_from_header, _operation_json_requested
 from app.web.shared.presentation import render
 
 router = APIRouter(prefix="/chatrooms/relays", tags=["group-relays"])
@@ -84,6 +85,22 @@ def _draft_from_form(form: Any) -> dict[str, Any]:
     }
 
 
+def _is_subscription_readonly(principal) -> bool:
+    try:
+        require_tenant_mutation_allowed(principal)
+    except TenantPolicyError:
+        return True
+    return False
+
+
+def _readonly_response(request: Request, *, redirect_url: str = "/chatrooms/relays", force_json: bool = False):
+    message = "当前订阅已到期，暂不可修改跨群聊天"
+    if force_json or _operation_json_requested(request):
+        return JSONResponse({"ok": False, "notice": message}, status_code=403)
+    separator = "&" if "?" in redirect_url else "?"
+    return RedirectResponse(url=f"{redirect_url}{separator}notice={quote(message)}&tone=danger", status_code=303)
+
+
 def _render_workspace(
     request: Request,
     db,
@@ -95,7 +112,8 @@ def _render_workspace(
     status_code: int = 200,
 ) -> HTMLResponse:
     user = require_user(request)
-    can_edit = has_tenant_role(user, "operator")
+    subscription_readonly = _is_subscription_readonly(user)
+    can_edit = has_tenant_role(user, "operator") and not subscription_readonly
     rooms = list_rooms(db)
     active_room = None
     if not creating_new and rooms:
@@ -109,6 +127,14 @@ def _render_workspace(
         db,
         current_room_id=active_room["id"] if active_room is not None else None,
     )
+    usable_chats = [
+        chat
+        for group in available_groups
+        for chat in group.get("chatrooms", [])
+        if not chat.get("occupied_by_other")
+    ]
+    usable_group_count = len(usable_chats)
+    active_usable_group_count = sum(1 for chat in usable_chats if chat.get("is_active"))
     records = recent_records(db, active_room["id"]) if active_room is not None else []
     draft = draft_override if draft_override is not None else _draft_from_room(active_room if not creating_new else None)
     response = render(
@@ -119,10 +145,13 @@ def _render_workspace(
         active_room=active_room,
         creating_new=creating_new,
         available_groups=available_groups,
+        usable_group_count=usable_group_count,
+        active_usable_group_count=active_usable_group_count,
         records=records,
         draft=draft,
         form_error=form_error,
         can_edit=can_edit,
+        subscription_readonly=subscription_readonly,
         notice=request.query_params.get("notice", ""),
     )
     response.status_code = status_code
@@ -151,6 +180,8 @@ async def create_group_relay_action(request: Request):
     db = get_session()
     try:
         require_tenant_csrf(db, request, str(form.get("csrf_token") or _csrf_from_header(request)))
+        if _is_subscription_readonly(user):
+            return _readonly_response(request, redirect_url="/chatrooms/relays")
         specs = parse_member_specs(form, form.getlist("chatroom_ids"))
         try:
             room = create_room(
@@ -188,6 +219,8 @@ async def update_group_relay_action(request: Request, room_id: int):
     db = get_session()
     try:
         require_tenant_csrf(db, request, str(form.get("csrf_token") or _csrf_from_header(request)))
+        if _is_subscription_readonly(user):
+            return _readonly_response(request, redirect_url=f"/chatrooms/relays?room_id={room_id}")
         room = get_room(db, room_id)
         if room is None:
             raise HTTPException(status_code=404, detail="跨群房间不存在")
@@ -238,6 +271,8 @@ async def toggle_group_relay_action(request: Request, room_id: int):
     db = get_session()
     try:
         require_tenant_csrf(db, request, _csrf_from_header(request))
+        if _is_subscription_readonly(user):
+            return _readonly_response(request, force_json=True)
         room = get_room(db, room_id)
         if room is None:
             raise HTTPException(status_code=404, detail="跨群房间不存在")
@@ -256,6 +291,8 @@ async def delete_group_relay_action(request: Request, room_id: int):
     db = get_session()
     try:
         require_tenant_csrf(db, request, str(form.get("csrf_token") or _csrf_from_header(request)))
+        if _is_subscription_readonly(user):
+            return _readonly_response(request, redirect_url=f"/chatrooms/relays?room_id={room_id}")
         room = get_room(db, room_id)
         if room is None:
             raise HTTPException(status_code=404, detail="跨群房间不存在")

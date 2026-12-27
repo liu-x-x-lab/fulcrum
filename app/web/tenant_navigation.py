@@ -52,10 +52,10 @@ def build_tenant_navigation(
     secondary_nav_active = any(bool(item.get("active")) for item in secondary_nav_items)
     # 低频入口收进右上角账号菜单,避免主导航堆满。
     account_nav_items = [
-        _item("AI 助手", "/tenant/ai", normalized_path, ("/tenant/ai",)),
-        _item("AI 供应商", "/tenant/ai-providers", normalized_path, ("/tenant/ai-providers",)),
+        _item("AI 助手", "/tenant/ai", normalized_path, ("/tenant/ai", "/tenant/ai-providers")),
         _item("企业设置", "/tenant/users", normalized_path, ("/tenant",)),
-        _item("套餐与订单", "/account/billing", normalized_path, ("/account",)),
+        _item("套餐与订单", "/account/billing", normalized_path, ("/account/billing", "/account/orders")),
+        _item("新手引导", "/account/onboarding", normalized_path, ("/account/onboarding",)),
         _item("开发文档", "/developer/docs", normalized_path, ("/developer/docs",)),
     ]
 
@@ -77,21 +77,20 @@ def build_tenant_navigation(
             _item("跨群聊天", "/chatrooms/relays", normalized_path, ("/chatrooms/relays",)),
             _item("群插件批量管理", "/chatrooms/plugin-scopes", normalized_path, ("/chatrooms/plugin-scopes",)),
         ])
-    elif _is_active(normalized_path, ("/account",)):
+    elif _is_active(normalized_path, ("/account/billing", "/account/orders")):
         section_nav_items = [
             _item(
                 "套餐与额度",
                 "/account/billing",
                 normalized_path,
-                ("/account/billing", "/account/onboarding"),
+                ("/account/billing",),
             ),
             _item("订单", "/account/orders", normalized_path, ("/account/orders",)),
         ]
     elif _is_active(normalized_path, ("/tenant",)):
         section_nav_items = [
             _item("员工管理", "/tenant/users", normalized_path, ("/tenant/users",)),
-            _item("AI 助手", "/tenant/ai", normalized_path, ("/tenant/ai",)),
-            _item("AI 供应商", "/tenant/ai-providers", normalized_path, ("/tenant/ai-providers",)),
+            _item("AI 助手", "/tenant/ai", normalized_path, ("/tenant/ai", "/tenant/ai-providers")),
             _item("开放应用", "/tenant/open-apps", normalized_path, ("/tenant/open-apps",)),
             _item("本地代理连接器", "/tenant/connectors", normalized_path, ("/tenant/connectors",)),
             _item("订阅信息", "/tenant/subscription", normalized_path, ("/tenant/subscription",)),

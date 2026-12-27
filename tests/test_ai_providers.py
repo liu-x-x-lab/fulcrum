@@ -10,7 +10,7 @@ from app.core.tenant_db import tenant_session
 from app.models.entities import AiProvider
 from app.models.saas import Tenant
 from app.services import ai_dispatch, ai_drawing, ai_providers, ai_vision
-from app.services.plugin_runtime.http_client import PluginHttpResponse
+from app.services.plugin_runtime.http_client import PluginHttpError, PluginHttpResponse, PluginHttpTimeoutError
 from app.services.security import decrypt_secret
 from tests.test_ai_chat import _session
 from tests.test_ai_dispatch import _seed
@@ -148,3 +148,105 @@ def test_refresh_cannot_overwrite_connection_revision_and_keeps_manual_models():
         ai_providers.save_models(db, provider.id, provider.revision, ["fresh"])
         db.refresh(provider)
         assert ai_providers.available_models(provider) == ["fresh", "image-model", "manual-alias"]
+
+
+def test_presets_metadata_matching_and_public_catalog_fields():
+    presets = ai_providers.public_presets()
+    assert len(presets) == 8
+    assert presets[0]["key"] == "deepseek" and presets[0]["recommended"] is True
+    doubao = ai_providers.get_preset("doubao")
+    assert doubao is not None and doubao.requires_endpoint_id is True
+    assert ai_providers.match_preset("https://api.deepseek.com/v1/").key == "deepseek"
+    assert ai_providers.match_preset("https://custom.example/v1") is None
+    with _session() as db:
+        _seed(db)
+        add_provider(db, name="DS", api_base="https://api.deepseek.com/v1")
+        catalog = ai_providers.public_catalog(db)
+        ds = next(item for item in catalog if item["name"] == "DS")
+        assert ds["key_configured"] is True and ds["ready"] is True
+        assert ds["preset_key"] == "deepseek"
+        assert ds["recommended_model"] == "deepseek-chat"
+        assert ds["supports_vision"] is False
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "/chat/completions",
+        "/completions",
+        "/responses",
+        "/images/generations",
+        "/images/edits",
+        "/models",
+    ],
+)
+def test_validate_api_base_rejects_endpoint_suffixes(suffix):
+    with pytest.raises(ValueError, match=suffix):
+        ai_providers.validate_api_base(f"https://api.example/v1{suffix}")
+
+
+def test_translate_upstream_error_and_probe_models(monkeypatch):
+    assert "密钥无效" in ai_providers.translate_upstream_error(status_code=401)
+    assert "密钥无效" in ai_providers.translate_upstream_error(status_code=403)
+    assert "余额" in ai_providers.translate_upstream_error(status_code=402)
+    assert "余额" in ai_providers.translate_upstream_error(status_code=429, detail="insufficient_quota")
+    assert "限流" in ai_providers.translate_upstream_error(status_code=429, detail="rate limit")
+    assert "不支持自动读取" in ai_providers.translate_upstream_error(status_code=404, capability="models")
+    assert "暂时无法连接" in ai_providers.translate_upstream_error(detail="Connection timed out")
+    assert "图片请求失败" in ai_providers.translate_upstream_error(capability="vision")
+
+    cfg = ai_providers.ModelConfig("https://models.example/v1", "catalog", "key")
+    for status, expected_kind in ((401, "auth"), (402, "quota"), (404, "unsupported")):
+        monkeypatch.setattr(
+            ai_providers.PluginHttpClient,
+            "request",
+            lambda *args, _s=status, **kwargs: PluginHttpResponse(_s, {}, b"{}", "https://models.example/v1/models"),
+        )
+        res = ai_providers.probe_models(cfg)
+        assert not res.ok and res.error_kind == expected_kind
+
+    def raise_timeout(*args, **kwargs):
+        raise PluginHttpTimeoutError("timed out")
+
+    monkeypatch.setattr(ai_providers.PluginHttpClient, "request", raise_timeout)
+    res = ai_providers.probe_models(cfg)
+    assert not res.ok and res.error_kind == "network"
+
+    def raise_conn(*args, **kwargs):
+        raise PluginHttpError("connection refused")
+
+    monkeypatch.setattr(ai_providers.PluginHttpClient, "request", raise_conn)
+    res = ai_providers.probe_models(cfg)
+    assert not res.ok and res.error_kind == "network"
+
+
+def test_provider_references_matches_delete_guard():
+    from sqlalchemy import select
+    from app.models.entities import Chatroom
+
+    with _session() as db:
+        _seed(db)
+        provider = add_provider(db)
+        setting = ai_dispatch.get_ai_setting(db)
+        ai_dispatch.save_ai_setting(
+            db,
+            enabled=True,
+            provider_id=setting.provider_id,
+            model="chat",
+            vision_enabled=True,
+            vision_provider_id=provider.id,
+            vision_model="vl",
+        )
+        room = db.scalar(select(Chatroom).limit(1))
+        if room is not None:
+            room.extra_json = json.dumps({"group_features": {"ai_chat": {"config": {"provider_id": str(provider.id)}}}})
+            db.flush()
+        refs = ai_providers.provider_references(db)
+        assert refs[provider.id]["in_use"] is True
+        assert refs[provider.id]["vision"] is True
+        assert "看图使用中" in refs[provider.id]["labels"]
+        if room is not None:
+            assert refs[provider.id]["group_count"] == 1
+            assert "1 个群使用" in refs[provider.id]["labels"]
+        with pytest.raises(ValueError, match="仍被"):
+            ai_providers.delete_provider(db, provider)

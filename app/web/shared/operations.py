@@ -2,6 +2,7 @@
 
 任务入队只表示接受请求，是否完成必须通过任务状态接口确认。"""
 
+from typing import Any
 from urllib.parse import quote
 
 from fastapi import Request
@@ -32,9 +33,27 @@ async def _require_operation_csrf(db: Session, request: Request) -> None:
     require_tenant_csrf(db, request, token)
 
 
-def _completed_operation_response(request: Request, message: str, redirect_url: str, *, ok: bool = True):
+def _completed_operation_response(
+    request: Request,
+    message: str,
+    redirect_url: str,
+    *,
+    ok: bool = True,
+    extra: dict[str, Any] | None = None,
+):
     if _operation_json_requested(request):
-        return JSONResponse({"ok": ok, "done": True, "summary": message, "successful": int(ok), "failed": int(not ok), "jobs": [], "refresh": ok})
+        payload: dict[str, Any] = {
+            "ok": ok,
+            "done": True,
+            "summary": message,
+            "successful": int(ok),
+            "failed": int(not ok),
+            "jobs": [],
+            "refresh": ok,
+        }
+        if extra:
+            payload.update(extra)
+        return JSONResponse(payload)
     redirect_url = preserve_return_to(request, redirect_url)
     separator = "&" if "?" in redirect_url else "?"
     return RedirectResponse(url=f"{redirect_url}{separator}notice={quote(message)}&tone={'success' if ok else 'danger'}", status_code=303)

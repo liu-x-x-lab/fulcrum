@@ -190,7 +190,7 @@ def test_separate_page_supports_search_account_filters_and_pagination(batch_cont
     assert "分页测试00" in first.text and "分页测试34" not in first.text
     assert "分页测试34" in second.text and "分页测试00" not in second.text
     assert f'data-selection-key="fulcrum:group-plugin:{ids["alpha"]}:{ids["plugin"]}"' in first.text
-    assert 'src="/static/js/chatroom-plugin-scopes.js"' in first.text
+    assert '/static/js/chatroom-plugin-scopes.js' in first.text
     assert "支持跨页、跨筛选保留选择" in first.text
 
 

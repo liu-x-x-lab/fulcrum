@@ -10,7 +10,11 @@ from sqlalchemy.orm import Session
 
 from app.models.entities import Bot, BotPlugin, Channel, Chatroom, Conversation, IpadFriend, WorkWechatContact
 from app.services.account_identity import account_identity
+from app.services.account_presence import build_account_presence
 from app.services import ai_dispatch, payment_ledger
+from app.services.plugin_governance import tenant_visible_plugins
+from app.services.plugin_schemas import missing_required_config_fields
+from app.services.tenant_admin import TenantPolicyError, require_tenant_mutation_allowed
 from app.services.channel_catalog import channel_supports
 from app.services.chatroom_invitations import build_invitation_graph
 from app.services.chatroom_profile import build_chatroom_profile
@@ -55,7 +59,8 @@ from app.web.auth_common import require_tenant_csrf
 from app.web.channels.definitions import GROUP_SCOPE_CHANNEL_TYPES
 from app.web.plugins.routes import _current_tenant_id
 from app.web.shared.access import enforce_role, get_session, require_user
-from app.web.shared.operations import _completed_operation_response, _csrf_from_header
+from app.web.shared.group_diagnostics import build_chatroom_diagnostics
+from app.web.shared.operations import _completed_operation_response, _csrf_from_header, _operation_json_requested
 from app.web.shared.presentation import render
 from app.web.shared.urls import build_url, safe_return_to
 
@@ -64,9 +69,16 @@ router = APIRouter()
 
 
 @router.get("/channels/{channel_id}/chatrooms/{chatroom_id}", response_class=HTMLResponse)
-async def channel_chatroom_detail_page(request: Request, channel_id: int, chatroom_id: int, tab: str = "features"):
+async def channel_chatroom_detail_page(
+    request: Request,
+    channel_id: int,
+    chatroom_id: int,
+    tab: str = "capabilities",
+    focus_plugin: str = "",
+):
     db = get_session()
     try:
+        user = require_user(request)
         channel = get_channel(db, channel_id)
         if not channel:
             raise HTTPException(status_code=404, detail="Channel not found")
@@ -88,15 +100,26 @@ async def channel_chatroom_detail_page(request: Request, channel_id: int, chatro
             detail = build_wechat_gugatool_chatroom_detail(db, channel, chatroom)
         else:
             raise HTTPException(status_code=400, detail="Chatroom detail only supported for wechat_ipad / wechat_winauto / workwechat / wechat_webridge / wechat_gugatool channels")
+
+        raw_tab = str(tab or "").strip().lower()
+        if raw_tab in ("", "capabilities", "features", "plugins"):
+            active_tab = "capabilities"
+        elif raw_tab in ("members", "profile"):
+            active_tab = raw_tab
+        else:
+            active_tab = "capabilities"
+        initial_focus_group = "plugins" if raw_tab == "plugins" else "features"
+        focus_plugin_id = int(focus_plugin) if str(focus_plugin or "").strip().isdigit() else 0
+
         # 群头像与列表共用已保存的群资料，避免渠道详情遗漏头像后退回首字占位。
         detail["avatar_url"] = _avatar_from_extra(chatroom.extra_json)
-        # 群插件卡片展示真正合并后的本群配置，敏感密钥不会进入模板或保存回报。
-        if tab == 'plugins':
-            attach_group_plugin_settings(db, channel, chatroom, detail['bindings'])
+        # 群能力工作台统一加载核心功能与扩展插件配置，敏感密钥不会进入模板或保存回报。
+        if active_tab == "capabilities":
+            attach_group_plugin_settings(db, channel, chatroom, detail["bindings"])
         # 资料标签只读取本群已保存的快照；打开页面不自动向设备下发命令。
         detail["profile"] = build_chatroom_profile(channel, chatroom, detail["members"])
-        detail["can_rename"] = (tab == "profile" and rename_available(channel, chatroom)
-                                and has_tenant_role(require_user(request), "operator"))
+        detail["can_rename"] = (active_tab == "profile" and rename_available(channel, chatroom)
+                                and has_tenant_role(user, "operator"))
         # 图谱与成员表使用同一份邀请快照；未知成员只分组展示，不推断额外邀请关系。
         detail["invitations"] = build_invitation_graph(detail["members"])
         # 读取能力提示与已保存的进度，页面 GET 绝不触发逐成员手机查询。
@@ -108,6 +131,70 @@ async def channel_chatroom_detail_page(request: Request, channel_id: int, chatro
         )
         detail["message_center_href"] = "/messages?" + urlencode({"channel_id": channel.id, **({"conversation_id": int(group_conversation_id)} if group_conversation_id else {"chat_type": "group"})})
         ai_setting = ai_dispatch.get_ai_setting(db)
+        ai_ready = ai_dispatch.is_ai_ready(ai_setting)
+        default_ai_summary = (
+            f"{ai_setting.provider.name} · {ai_setting.model}"
+            if ai_setting and ai_setting.provider and ai_setting.model
+            else "未配置"
+        )
+        can_edit = has_tenant_role(user, "operator")
+        try:
+            require_tenant_mutation_allowed(user)
+            subscription_readonly = False
+        except TenantPolicyError:
+            subscription_readonly = True
+
+        features = build_feature_cards(
+            chatroom,
+            channel.channel_type,
+            defaults={"ai_chat": bool(getattr(ai_setting, "chat_enabled", False))},
+            ai_catalog=ai_providers.public_catalog(db),
+            default_ai_models=ai_providers.available_models(ai_setting.provider) if ai_setting and ai_setting.provider else [],
+            default_ai_summary=default_ai_summary,
+        )
+        addable_plugins: list[dict[str, object]] = []
+        diagnostics: list[dict[str, object]] = []
+        if active_tab == "capabilities":
+            if channel.channel_type in GROUP_SCOPE_CHANNEL_TYPES:
+                bound_plugin_ids = {
+                    int(pid)
+                    for pid in db.scalars(
+                        select(BotPlugin.plugin_id).where(
+                            BotPlugin.bot_id == channel.bot_id,
+                            BotPlugin.status != "unbound",
+                        )
+                    ).all()
+                }
+                for plugin in tenant_visible_plugins(db, user.tenant_id):
+                    if int(plugin.id) in bound_plugin_ids:
+                        continue
+                    addable_plugins.append(
+                        {
+                            "id": int(plugin.id),
+                            "code": plugin.code,
+                            "name": plugin.display_name or plugin.code,
+                            "description": plugin.description or "",
+                            "missing_required_fields": missing_required_config_fields(plugin.code, None, secret_config={}),
+                            "enable_url": f"/channels/{channel.id}/chatrooms/{chatroom.id}/plugins/enable-group",
+                        }
+                    )
+            ai_chat_card = next((item for item in features if item["key"] == "ai_chat"), None)
+            diagnostics = build_chatroom_diagnostics(
+                channel,
+                chatroom,
+                ai_ready=ai_ready,
+                ai_chat_enabled=bool(ai_chat_card and ai_chat_card.get("enabled")),
+                bindings=detail["bindings"],
+                presence_state=str(build_account_presence(channel).get("state") or ""),
+                can_edit=can_edit and not subscription_readonly,
+            )
+        capabilities_enabled_count = sum(1 for item in features if item.get("enabled")) + sum(
+            1
+            for item in detail["bindings"]
+            if item.get("group_scope_enabled") and str(item.get("binding_status") or "") == "enabled"
+        )
+        capabilities_total_count = len(features) + len(detail["bindings"])
+
         return render(
             request,
             "chatroom_detail.html",
@@ -116,17 +203,22 @@ async def channel_chatroom_detail_page(request: Request, channel_id: int, chatro
             chatroom=chatroom,
             detail=detail,
             back_href=safe_return_to(request.query_params.get("return_to"), f"/chatrooms?channel_id={channel.id}"),
-            can_sync=has_tenant_role(require_user(request), "operator"),
-            # 群详情分为 功能/插件/成员/消息/资料 五个标签，非法值回落到功能。
-            tab=tab if tab in ("features", "plugins", "members", "profile") else "features",
-            # 没单独保存过设置的能力跟随默认值:AI 对话跟随租户「AI 助手」里的聊天开关。
-            features=build_feature_cards(chatroom, channel.channel_type, defaults={"ai_chat": bool(getattr(ai_setting, "chat_enabled", False))},
-                ai_catalog=ai_providers.public_catalog(db),
-                default_ai_models=ai_providers.available_models(ai_setting.provider) if ai_setting and ai_setting.provider else []),
-            moderation_records=moderation_records(db, chatroom) if tab == "features" else [],
-            # 触发回复规则直接内嵌在群功能工作台右侧面板，打开「群功能」时一并加载规则摘要。
-            trigger_rules=[trigger_engine.rule_summary(rule) for rule in trigger_engine.list_rules(db, chatroom.id)] if tab == "features" else [],
-            can_edit=has_tenant_role(require_user(request), "operator"),
+            can_sync=can_edit,
+            tab=active_tab,
+            active_tab=active_tab,
+            initial_focus_group=initial_focus_group,
+            focus_plugin_id=focus_plugin_id,
+            features=features,
+            addable_plugins=addable_plugins,
+            diagnostics=diagnostics,
+            ai_ready=ai_ready,
+            capabilities_enabled_count=capabilities_enabled_count,
+            capabilities_total_count=capabilities_total_count,
+            subscription_readonly=subscription_readonly,
+            moderation_records=moderation_records(db, chatroom) if active_tab == "capabilities" else [],
+            # 触发回复规则直接内嵌在群功能工作台右侧面板，打开「机器人能力」时一并加载规则摘要。
+            trigger_rules=[trigger_engine.rule_summary(rule) for rule in trigger_engine.list_rules(db, chatroom.id)] if active_tab == "capabilities" else [],
+            can_edit=can_edit,
             group_modes=GROUP_MODE_OPTIONS,
             # 自动抢红包、自动收款的明细与统计,按群功能 key 取(仅微桥的群有这两个功能)。
             ledgers=(
@@ -253,13 +345,20 @@ async def chatroom_plugin_scopes_page(request: Request, plugin_id: int = 0, q: s
         directory = build_chatroom_plugin_directory(db, tenant_id=user.tenant_id, plugin_id=plugin_id, keyword=q, channel_id=channel_id, scope_status=scope_status, scope_source=scope_source, page=page)
         if plugin_id and directory["plugin"] is None:
             raise HTTPException(status_code=404, detail="插件未绑定或当前不可用")
+        effective_plugin_id = int(directory["plugin"]["id"]) if directory.get("plugin") else plugin_id
+        try:
+            require_tenant_mutation_allowed(user)
+            subscription_readonly = False
+        except TenantPolicyError:
+            subscription_readonly = True
         return render(
             request,
             "chatroom_plugin_scopes.html",
             page_title="群插件批量管理",
             directory=directory,
             tenant_id=user.tenant_id,
-            pager_base=_directory_pager_base("/chatrooms/plugin-scopes", plugin_id=plugin_id, q=directory["keyword"], channel_id=channel_id, scope_status=directory["status"], scope_source=directory["source"]),
+            subscription_readonly=subscription_readonly,
+            pager_base=_directory_pager_base("/chatrooms/plugin-scopes", plugin_id=effective_plugin_id, q=directory["keyword"], channel_id=channel_id, scope_status=directory["status"], scope_source=directory["source"]),
             selection_cleared=request.query_params.get("selection_cleared") == "1",
             notice=request.query_params.get("notice", ""),
         )
@@ -327,7 +426,7 @@ async def batch_chatroom_plugin_scope_action(
         verb = "启用" if mode == "enabled" else "禁用"
         message = f"已在 {len(rooms)} 个群聊中{verb}「{option['name']}」"
         if mode == "enabled":
-            message += "；群聊和机器人上的插件总开关均开启后才会运行"
+            message += "；群聊和账号上的插件总开关均开启后才会运行"
         target = urlsplit(str(next or ""))
         location = f"/chatrooms/plugin-scopes?{target.query}&" if target.path == "/chatrooms/plugin-scopes" and not target.netloc and not target.scheme else f"/chatrooms/plugin-scopes?plugin_id={plugin_id}&"
         redirect_url = f"{location}selection_cleared=1&notice={quote(message)}"
@@ -348,6 +447,11 @@ async def contact_directory_page(request: Request, q: str = "", channel_id: int 
     db = get_session()
     try:
         user = require_user(request)
+        try:
+            require_tenant_mutation_allowed(user)
+            subscription_readonly = False
+        except TenantPolicyError:
+            subscription_readonly = True
         directory = build_contact_directory(db, keyword=q, channel_id=channel_id, page=page)
         return render(
             request,
@@ -356,7 +460,8 @@ async def contact_directory_page(request: Request, q: str = "", channel_id: int 
             directory=directory,
             channels=channel_options(db),
             pager_base=_directory_pager_base("/contacts", q=directory["keyword"], channel_id=channel_id),
-            can_edit=has_tenant_role(user, "operator"),
+            can_edit=has_tenant_role(user, "operator") and not subscription_readonly,
+            subscription_readonly=subscription_readonly,
             sync_channels=_webridge_directory_sync_channels(db),
             sync_action="/contacts/sync",
             sync_label="同步好友",
@@ -445,6 +550,15 @@ def edit_ipad_friend_remark(request: Request, channel_id: int, friend_id: int, e
     user = enforce_role(request, "ops")
     with get_session() as db:
         require_tenant_csrf(db, request, _csrf_from_header(request) or csrf_token)
+        try:
+            require_tenant_mutation_allowed(user)
+        except TenantPolicyError:
+            message = "当前订阅已到期，暂不可修改备注"
+            if _operation_json_requested(request):
+                return JSONResponse({"ok": False, "notice": message, "summary": message}, status_code=403)
+            target = safe_return_to(return_to, "/contacts")
+            separator = "&" if "?" in target else "?"
+            return RedirectResponse(url=f"{target}{separator}notice={quote(message)}&tone=danger", status_code=303)
         # 与目录同步按相同顺序锁住渠道、好友，避免换绑和并发提交改变已验证的目标。
         channel = db.scalar(select(Channel).join(Bot).where(
             Channel.id == channel_id, Channel.tenant_id == user.tenant_id, Channel.channel_type == "wechat_ipad",
@@ -457,4 +571,10 @@ def edit_ipad_friend_remark(request: Request, channel_id: int, friend_id: int, e
             raise HTTPException(status_code=404, detail="未找到当前账号下的好友")
         ok, summary = change(channel, friend, expected=expected, remark=remark, clear=clear)
         record_audit(db, "channel.wechat-ipad.friend-remark", "ipad_friend", friend.id, summary, actor=user.username)
-        return _completed_operation_response(request, summary, safe_return_to(return_to, "/contacts"), ok=ok)
+        return _completed_operation_response(
+            request,
+            summary,
+            safe_return_to(return_to, "/contacts"),
+            ok=ok,
+            extra={"remark": friend.remark or "", "notice": summary, "refresh": False},
+        )

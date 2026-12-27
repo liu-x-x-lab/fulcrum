@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
@@ -27,6 +28,299 @@ from app.services.plugin_runtime.text_generation import protocol_headers
 from app.services.security import decrypt_secret, encrypt_secret
 
 MAX_MODELS = 500
+_ENDPOINT_SUFFIXES = (
+    "/chat/completions",
+    "/images/generations",
+    "/images/edits",
+    "/completions",
+    "/responses",
+    "/models",
+)
+_QUOTA_KEYWORDS = ("insufficient_quota", "balance", "quota", "余额")
+_NETWORK_KEYWORDS = (
+    "超时",
+    "timeout",
+    "timed out",
+    "dns",
+    "connection",
+    "connect",
+    "连接",
+    "网络",
+    "refused",
+    "暂时不可用",
+    "unreachable",
+    "name or service",
+)
+_HTTP_STATUS_RE = re.compile(r"\bHTTP\s+(\d{3})\b", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class ProviderPreset:
+    """主流兼容服务商的只读接入元数据，单一真相源。"""
+
+    key: str
+    name: str
+    mark: str
+    api_base: str
+    default_model: str
+    vision_model: str
+    supports_vision: bool
+    supports_image: bool
+    recommended: bool
+    requires_endpoint_id: bool
+    badge_tag: str
+    console_label: str
+    console_url: str
+    fallback_models: tuple[str, ...] = ()
+
+
+PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
+    ProviderPreset(
+        key="deepseek",
+        name="DeepSeek",
+        mark="DS",
+        api_base="https://api.deepseek.com/v1",
+        default_model="deepseek-chat",
+        vision_model="",
+        supports_vision=False,
+        supports_image=False,
+        recommended=True,
+        requires_endpoint_id=False,
+        badge_tag="性价比高 · 适合日常聊天",
+        console_label="DeepSeek 开放平台",
+        console_url="https://platform.deepseek.com/api_keys",
+        fallback_models=("deepseek-chat", "deepseek-reasoner"),
+    ),
+    ProviderPreset(
+        key="qwen",
+        name="通义千问（阿里云百炼）",
+        mark="QW",
+        api_base="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        default_model="qwen-plus",
+        vision_model="qwen-vl-plus",
+        supports_vision=True,
+        supports_image=False,
+        recommended=False,
+        requires_endpoint_id=False,
+        badge_tag="综合稳定 · 支持看图",
+        console_label="阿里云百炼控制台",
+        console_url="https://bailian.console.aliyun.com/",
+        fallback_models=("qwen-plus", "qwen-turbo", "qwen-vl-plus"),
+    ),
+    ProviderPreset(
+        key="zhipu",
+        name="智谱 BigModel",
+        mark="ZP",
+        api_base="https://open.bigmodel.cn/api/paas/v4",
+        default_model="glm-4-flash",
+        vision_model="glm-4v-flash",
+        supports_vision=True,
+        supports_image=False,
+        recommended=False,
+        requires_endpoint_id=False,
+        badge_tag="响应快 · 支持看图",
+        console_label="智谱开放平台",
+        console_url="https://open.bigmodel.cn/usercenter/apikeys",
+        fallback_models=("glm-4-flash", "glm-4-plus", "glm-4v-flash"),
+    ),
+    ProviderPreset(
+        key="kimi",
+        name="Kimi（月之暗面）",
+        mark="K",
+        api_base="https://api.moonshot.cn/v1",
+        default_model="moonshot-v1-8k",
+        vision_model="",
+        supports_vision=False,
+        supports_image=False,
+        recommended=False,
+        requires_endpoint_id=False,
+        badge_tag="长文本理解强",
+        console_label="Moonshot 开放平台",
+        console_url="https://platform.moonshot.cn/console/api-keys",
+        fallback_models=("moonshot-v1-8k", "moonshot-v1-32k"),
+    ),
+    ProviderPreset(
+        key="siliconflow",
+        name="硅基流动（SiliconFlow）",
+        mark="SF",
+        api_base="https://api.siliconflow.cn/v1",
+        default_model="Qwen/Qwen2.5-7B-Instruct",
+        vision_model="Qwen/Qwen2.5-VL-72B-Instruct",
+        supports_vision=True,
+        supports_image=False,
+        recommended=False,
+        requires_endpoint_id=False,
+        badge_tag="国产聚合 · 模型全",
+        console_label="硅基流动控制台",
+        console_url="https://cloud.siliconflow.cn/account/ak",
+        fallback_models=("Qwen/Qwen2.5-7B-Instruct", "Qwen/Qwen2.5-VL-72B-Instruct"),
+    ),
+    ProviderPreset(
+        key="doubao",
+        name="豆包（火山方舟）",
+        mark="DB",
+        api_base="https://ark.cn-beijing.volces.com/api/v3",
+        default_model="",
+        vision_model="",
+        supports_vision=True,
+        supports_image=False,
+        recommended=False,
+        requires_endpoint_id=True,
+        badge_tag="字节大模型 · 需填接入点",
+        console_label="火山方舟控制台",
+        console_url="https://console.volcengine.com/ark",
+        fallback_models=(),
+    ),
+    ProviderPreset(
+        key="openrouter",
+        name="OpenRouter",
+        mark="OR",
+        api_base="https://openrouter.ai/api/v1",
+        default_model="openai/gpt-4o-mini",
+        vision_model="openai/gpt-4o-mini",
+        supports_vision=True,
+        supports_image=False,
+        recommended=False,
+        requires_endpoint_id=False,
+        badge_tag="海外多模型聚合 · 支持看图",
+        console_label="OpenRouter Keys",
+        console_url="https://openrouter.ai/keys",
+        fallback_models=("openai/gpt-4o-mini", "anthropic/claude-3.5-sonnet"),
+    ),
+    ProviderPreset(
+        key="openai",
+        name="OpenAI",
+        mark="OA",
+        api_base="https://api.openai.com/v1",
+        default_model="gpt-4o-mini",
+        vision_model="gpt-4o-mini",
+        supports_vision=True,
+        supports_image=True,
+        recommended=False,
+        requires_endpoint_id=False,
+        badge_tag="通用全能 · 支持看图与绘图",
+        console_label="OpenAI Platform",
+        console_url="https://platform.openai.com/api-keys",
+        fallback_models=("gpt-4o-mini", "gpt-4o"),
+    ),
+)
+
+_PRESETS_BY_KEY = {preset.key: preset for preset in PROVIDER_PRESETS}
+_PRESETS_BY_BASE = {preset.api_base.rstrip("/").lower(): preset for preset in PROVIDER_PRESETS}
+
+
+def get_preset(key: str) -> ProviderPreset | None:
+    return _PRESETS_BY_KEY.get(str(key or "").strip().lower())
+
+
+def match_preset(api_base: str) -> ProviderPreset | None:
+    normalized = str(api_base or "").strip().rstrip("/").lower()
+    return _PRESETS_BY_BASE.get(normalized) if normalized else None
+
+
+def public_presets() -> list[dict]:
+    """序列化只读预设元数据，供服务端模板渲染，前端不维护第二份清单。"""
+
+    return [
+        {
+            "key": preset.key,
+            "name": preset.name,
+            "mark": preset.mark,
+            "api_base": preset.api_base,
+            "default_model": preset.default_model,
+            "vision_model": preset.vision_model,
+            "supports_vision": preset.supports_vision,
+            "supports_image": preset.supports_image,
+            "recommended": preset.recommended,
+            "requires_endpoint_id": preset.requires_endpoint_id,
+            "badge_tag": preset.badge_tag,
+            "console_label": preset.console_label,
+            "console_url": preset.console_url,
+            "fallback_models": list(preset.fallback_models),
+        }
+        for preset in PROVIDER_PRESETS
+    ]
+
+
+@dataclass(frozen=True)
+class FetchModelsResult:
+    """结构化模型目录探测结果，区分凭据/网络失败与接口不支持目录。"""
+
+    ok: bool
+    models: list[str]
+    error_kind: str
+    message: str
+
+
+def validate_api_base(api_base: str) -> str:
+    """校验服务根地址并显式拦截完整接口后缀，避免静默改写造成密钥绑定歧义。"""
+
+    address = str(api_base or "").strip().rstrip("/")
+    try:
+        parsed = urlsplit(address)
+        valid = (
+            parsed.scheme in {"http", "https"}
+            and bool(parsed.hostname)
+            and parsed.username is None
+            and parsed.password is None
+            and not parsed.query
+            and not parsed.fragment
+        )
+        parsed.port
+    except ValueError:
+        valid = False
+        parsed = None
+    if not valid or parsed is None or len(address) > 255 or any(character.isspace() or not character.isprintable() for character in address):
+        raise ValueError("接口地址必须是无账号、查询参数的 HTTP(S) API 地址")
+    lowered_path = parsed.path.rstrip("/").lower()
+    for suffix in _ENDPOINT_SUFFIXES:
+        if lowered_path.endswith(suffix):
+            raise ValueError(f"请填写服务根地址（通常以 /v1 结尾），不要包含 {suffix}")
+    return address
+
+
+def translate_upstream_error(*, status_code: int | None = None, detail: str = "", capability: str = "chat") -> str:
+    """把上游错码或连接异常映射为人话提示，绝不透出原始响应体或密钥。"""
+
+    raw = str(detail or "")
+    lowered = raw.lower()
+    code = status_code
+    if code is None:
+        match = _HTTP_STATUS_RE.search(raw)
+        if match:
+            code = int(match.group(1))
+    if code in (401, 403):
+        return "API 密钥无效或权限不足，请检查是否复制完整"
+    if code == 402 or any(keyword in lowered for keyword in _QUOTA_KEYWORDS):
+        return "服务商账户余额或免费额度不足，请前往服务商控制台确认"
+    if code == 429:
+        return "请求过于频繁或触发服务商限流，请稍后再试"
+    if code == 404 and capability == "models":
+        return "该服务商不支持自动读取模型列表"
+    if any(keyword in lowered for keyword in _NETWORK_KEYWORDS):
+        return "暂时无法连接到服务商，请检查网络或服务地址是否正确"
+    if capability == "vision":
+        return "图片请求失败，请核对接口、密钥以及模型是否支持图片输入"
+    return "调用失败，请检查服务地址、模型名称和密钥"
+
+
+def _extract_error_hint(response) -> str:
+    """仅提取用于内部错码分类的短字段，不向前端或日志透传原始内容。"""
+
+    try:
+        payload = response.json()
+    except (ValueError, TypeError):
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    error = payload.get("error")
+    if isinstance(error, dict):
+        return " ".join(
+            [str(error.get("code") or ""), str(error.get("type") or ""), str(error.get("message") or "")]
+        )[:300]
+    if isinstance(error, str):
+        return error[:300]
+    return str(payload.get("message") or "")[:300]
 
 
 @dataclass(frozen=True)
@@ -228,17 +522,10 @@ def save_provider(db: Session, *, provider_id: int | None, name: str, api_base: 
     """改地址不沿用旧密钥；先完成所有验证，错误不会修改当前对象。"""
 
     provider = get_provider(db, provider_id) if provider_id is not None else None
-    title, address, secret = name.strip(), api_base.strip().rstrip("/"), api_key.strip()
+    title, secret = name.strip(), api_key.strip()
     if not title or len(title) > 100:
         raise ValueError("供应商名称必填且不能超过 100 个字符")
-    try:
-        parsed = urlsplit(address)
-        valid = parsed.scheme in {"http", "https"} and parsed.hostname and parsed.username is None and parsed.password is None and not parsed.query and not parsed.fragment
-        parsed.port
-    except ValueError:
-        valid = False
-    if not valid or len(address) > 255 or any(character.isspace() or not character.isprintable() for character in address):
-        raise ValueError("接口地址必须是无账号、查询参数的 HTTP(S) API 地址")
+    address = validate_api_base(api_base)
     if clear_key and secret:
         raise ValueError("请勿同时填写并清除密钥")
     encrypted = provider.api_key_encrypted if provider and provider.api_base == address and not clear_key else None
@@ -302,6 +589,77 @@ def save_provider(db: Session, *, provider_id: int | None, name: str, api_base: 
     db.add(provider)
     db.flush()
     return provider
+
+
+def probe_models(config: ModelConfig) -> FetchModelsResult:
+    """探测模型目录并复用多协议连接/脱敏客户端，区分鉴权、额度、网络与不支持 /models。"""
+
+    try:
+        response = config.connection.http_client().request(
+            "GET",
+            config.api_base + "/models",
+            headers={
+                "Accept": "application/json",
+                **protocol_headers(config.connection.protocol, config.api_key, config.connection.auth_mode),
+                **config.connection.headers,
+            },
+            connect_timeout_seconds=15,
+            total_timeout_seconds=15,
+            max_response_bytes=2 * 1024 * 1024,
+            max_redirects=0,
+            redact_headers=tuple(config.connection.headers),
+        )
+    except PluginHttpTimeoutError:
+        return FetchModelsResult(False, [], "network", translate_upstream_error(detail="timeout", capability="models"))
+    except PluginHttpRedirectError:
+        return FetchModelsResult(False, [], "error", "接口返回重定向，请填写最终的 API 根地址")
+    except PluginHttpResponseTooLarge:
+        return FetchModelsResult(False, [], "error", "模型目录响应超过 2 MiB，可以手动填写模型 ID")
+    except (PluginHttpError, ValueError, UnicodeError):
+        return FetchModelsResult(False, [], "network", translate_upstream_error(detail="connection", capability="models"))
+
+    status = response.status_code
+    if not 200 <= status < 300:
+        hint = _extract_error_hint(response)
+        if status in (401, 403):
+            return FetchModelsResult(False, [], "auth", translate_upstream_error(status_code=status, detail=hint, capability="models"))
+        if status == 402 or any(keyword in hint.lower() for keyword in _QUOTA_KEYWORDS):
+            return FetchModelsResult(False, [], "quota", translate_upstream_error(status_code=402, detail=hint, capability="models"))
+        if status in (404, 405, 501):
+            return FetchModelsResult(False, [], "unsupported", translate_upstream_error(status_code=404, capability="models"))
+        if 300 <= status < 400:
+            return FetchModelsResult(False, [], "error", "接口返回重定向，请填写最终的 API 根地址")
+        return FetchModelsResult(False, [], "error", translate_upstream_error(status_code=status, detail=hint, capability="models"))
+
+    try:
+        payload = response.json()
+    except (ValueError, TypeError):
+        return FetchModelsResult(False, [], "error", translate_upstream_error(capability="models"))
+    if not isinstance(payload, dict):
+        return FetchModelsResult(False, [], "unsupported", translate_upstream_error(status_code=404, capability="models"))
+    if payload.get("error") and "data" not in payload and "models" not in payload:
+        hint = _extract_error_hint(response)
+        kind = "quota" if any(keyword in hint.lower() for keyword in _QUOTA_KEYWORDS) else "error"
+        return FetchModelsResult(False, [], kind, translate_upstream_error(status_code=402 if kind == "quota" else None, detail=hint, capability="models"))
+
+    gemini = config.connection.protocol == "gemini_generate_content"
+    data = payload.get("models" if gemini else "data")
+    if not isinstance(data, list) or not data:
+        return FetchModelsResult(False, [], "unsupported", translate_upstream_error(status_code=404, capability="models"))
+    raw_names: list[str] = []
+    for item in data[:MAX_MODELS]:
+        if not isinstance(item, dict):
+            continue
+        model_id = item.get("name" if gemini else "id")
+        if isinstance(model_id, str) and model_id.strip():
+            raw_names.append(model_id.removeprefix("models/") if gemini else model_id)
+    try:
+        models = _model_list(raw_names)
+    except (ValueError, TypeError):
+        return FetchModelsResult(False, [], "unsupported", translate_upstream_error(status_code=404, capability="models"))
+    if not models:
+        return FetchModelsResult(False, [], "unsupported", translate_upstream_error(status_code=404, capability="models"))
+    return FetchModelsResult(True, models, "", "")
 
 
 def fetch_models(config: ModelConfig) -> dict[str, dict]:
@@ -562,24 +920,73 @@ def update_manual_models(db: Session, provider: AiProvider, revision: int, opera
     return count
 
 
-def provider_references(db: Session, provider_id: int) -> tuple[list[tuple[str, str]], dict[str, int]]:
-    """汇总能力选择和群内显式覆盖，包括已暂时关闭的配置。"""
+def _empty_reference() -> dict[str, object]:
+    return {"chat": False, "vision": False, "image": False, "group_count": 0, "in_use": False, "labels": []}
+
+
+def provider_references(
+    db: Session,
+    provider_id: int | None = None,
+) -> tuple[list[tuple[str, str]], dict[str, int]] | dict[int, dict[str, object]]:
+    """双兼容引用扫描：传 provider_id 返回 GitHub (capabilities, groups) 元组；不传返回租户级 dict 映射。"""
+
+    if provider_id is not None:
+        setting = db.scalar(select(TenantAiSetting).limit(1))
+        capabilities = []
+        if setting:
+            for title, selected, model in (
+                ("对话", setting.provider_id, setting.model),
+                ("视觉", setting.vision_provider_id, setting.vision_model),
+                ("绘图", setting.image_provider_id, setting.image_model),
+            ):
+                if selected == provider_id:
+                    capabilities.append((title, model))
+
+        groups: dict[str, int] = {}
+        for _, model in _bound_rooms(db, provider_id, setting):
+            groups[model] = groups.get(model, 0) + 1
+        return capabilities, groups
+
+    refs: dict[int, dict[str, object]] = {}
+
+    def entry(pid: int) -> dict[str, object]:
+        return refs.setdefault(int(pid), _empty_reference())
 
     setting = db.scalar(select(TenantAiSetting).limit(1))
-    capabilities = []
-    if setting:
-        for title, selected, model in (
-            ("对话", setting.provider_id, setting.model),
-            ("视觉", setting.vision_provider_id, setting.vision_model),
-            ("绘图", setting.image_provider_id, setting.image_model),
-        ):
-            if selected == provider_id:
-                capabilities.append((title, model))
+    if setting is not None:
+        if setting.provider_id is not None:
+            entry(setting.provider_id)["chat"] = True
+        if setting.vision_provider_id is not None:
+            entry(setting.vision_provider_id)["vision"] = True
+        if setting.image_provider_id is not None:
+            entry(setting.image_provider_id)["image"] = True
 
-    groups: dict[str, int] = {}
-    for _, model in _bound_rooms(db, provider_id, setting):
-        groups[model] = groups.get(model, 0) + 1
-    return capabilities, groups
+    for raw_extra in db.scalars(select(Chatroom.extra_json)):
+        try:
+            config = json.loads(raw_extra or "{}").get("group_features", {}).get("ai_chat", {}).get("config", {})
+            raw_pid = config.get("provider_id")
+            if raw_pid in (None, "", 0, "0"):
+                continue
+            pid = int(raw_pid)
+        except (ValueError, AttributeError, TypeError):
+            continue
+        item = entry(pid)
+        item["group_count"] = int(item["group_count"]) + 1
+
+    for item in refs.values():
+        labels: list[str] = []
+        if item["chat"]:
+            labels.append("对话使用中")
+        if item["vision"]:
+            labels.append("看图使用中")
+        if item["image"]:
+            labels.append("绘图使用中")
+        group_count = int(item["group_count"])
+        if group_count > 0:
+            labels.append(f"{group_count} 个群使用")
+        item["labels"] = labels
+        item["in_use"] = bool(labels)
+    return refs
 
 
 def _bound_rooms(db: Session, provider_id: int, setting: TenantAiSetting | None):
@@ -639,7 +1046,30 @@ def duplicate_provider(db: Session, provider: AiProvider) -> AiProvider:
 
 
 def public_catalog(db: Session) -> list[dict]:
-    """浏览器只获得选择所需字段，绝不序列化 ORM 对象或加密密钥。"""
+    """浏览器只获得选择所需字段，绝不序列化 ORM 对象或加密密钥；兼容 auth_mode=none 与 key_env。"""
 
-    return [{"id": provider.id, "name": provider.name, "enabled": provider.enabled,
-             "models": available_models(provider)} for provider in list_providers(db)]
+    catalog: list[dict] = []
+    for provider in list_providers(db):
+        preset = match_preset(provider.api_base)
+        stored = decode_object(provider.connection_json)
+        is_ready = ready(provider, provider.tenant_id)
+        key_configured = bool(
+            provider.api_key_encrypted
+            or stored_connection(provider.connection_json).auth_mode == "none"
+            or resolve_env(provider.tenant_id, stored.get("key_env", ""))
+        )
+        catalog.append(
+            {
+                "id": provider.id,
+                "name": provider.name,
+                "enabled": bool(provider.enabled),
+                "models": available_models(provider),
+                "key_configured": key_configured,
+                "ready": is_ready,
+                "preset_key": preset.key if preset else "",
+                "recommended_model": preset.default_model if preset else "",
+                "recommended_vision_model": preset.vision_model if preset else "",
+                "supports_vision": preset.supports_vision if preset else True,
+            }
+        )
+    return catalog

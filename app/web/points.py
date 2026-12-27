@@ -3,7 +3,7 @@
 from urllib.parse import quote
 
 from fastapi import APIRouter, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from app.core.logging import get_logger
 from app.services.ops import record_audit
@@ -13,9 +13,12 @@ from app.services.points_admin import (
     build_points_ledger,
     group_options,
 )
+from app.services.saas_auth import has_tenant_role
+from app.services.tenant_admin import TenantPolicyError, require_tenant_mutation_allowed
 from app.web.auth_common import require_tenant_csrf
 from app.web.chatrooms.directory import _directory_pager_base
 from app.web.shared.access import enforce_role, get_session
+from app.web.shared.operations import _operation_json_requested
 from app.web.shared.presentation import render
 from app.web.shared.urls import safe_return_to
 
@@ -31,7 +34,12 @@ router = APIRouter()
 async def points_accounts_page(request: Request, q: str = "", group_id: str = "", page: int = 1, notice: str = ""):
     """积分管理:所有群的积分账户,可筛选,并可人工发放或扣减。"""
 
-    enforce_role(request, "readonly")
+    user = enforce_role(request, "readonly")
+    try:
+        require_tenant_mutation_allowed(user)
+        subscription_readonly = False
+    except TenantPolicyError:
+        subscription_readonly = True
     db = get_session()
     try:
         groups = group_options(db)
@@ -45,6 +53,8 @@ async def points_accounts_page(request: Request, q: str = "", group_id: str = ""
             page_title="积分",
             directory=directory,
             groups=groups,
+            can_edit=has_tenant_role(user, "operator") and not subscription_readonly,
+            subscription_readonly=subscription_readonly,
             pager_base=_directory_pager_base("/points", q=directory["keyword"], group_id=group_id),
             notice=notice,
         )
@@ -94,6 +104,13 @@ async def points_adjust_action(
     db = get_session()
     try:
         require_tenant_csrf(db, request, csrf_token)
+        try:
+            require_tenant_mutation_allowed(user)
+        except TenantPolicyError:
+            message = "当前订阅已到期，暂不可调整积分"
+            if _operation_json_requested(request):
+                return JSONResponse({"ok": False, "notice": message}, status_code=403)
+            return RedirectResponse(url=f"{back_url}{separator}notice={quote(message)}&tone=danger", status_code=303)
         signed = abs(int(amount)) * (1 if mode == "grant" else -1)
         result = adjust_points(
             db, group_id=group_id.strip(), user_id=user_id.strip(), amount=signed, operator=user.username, note=note, request_id=form_token.strip()[:64]

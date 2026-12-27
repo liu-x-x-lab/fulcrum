@@ -1,82 +1,116 @@
 """机器人列表、详情及管理操作，复用统一角色与租户会话边界。"""
 
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from app.models.entities import Bot, BotPlugin, Channel, Conversation
+from app.core.time import now_shanghai
+from app.models.entities import Bot, BotPlugin, Channel
+from app.models.saas import BotBinding
 from app.schemas.forms import BotUpdate
-from app.services.account_identity import bot_identity
-from app.services.crud import delete_bot, get_bot, toggle_bot, update_bot
+from app.services.crud import _stop_binding_connection_if_needed, delete_bot, get_bot, toggle_bot, update_bot
 from app.services.ops import create_alert, record_audit, record_health_check
 from app.services.runtime import run_bot_status_check
+from app.services.tenant_admin import require_tenant_mutation_allowed
+from app.web.auth_common import require_tenant_csrf
 from app.web.shared.access import enforce_role, get_session
-from app.web.shared.operations import _completed_operation_response, _require_operation_csrf
-from app.web.shared.presentation import render
-from app.web.shared.urls import detail_fallback, safe_return_to
+from app.web.shared.operations import _completed_operation_response, _csrf_from_header, _require_operation_csrf
 
 
 router = APIRouter()
 
 
-@router.get("/bots", response_class=HTMLResponse)
+def _redirect_with_notice(path: str, request: Request, *, fragment: str = "") -> RedirectResponse:
+    params: dict[str, str] = {}
+    for key in ("notice", "tone"):
+        value = request.query_params.get(key, "").strip()
+        if value:
+            params[key] = value
+    separator = "&" if "?" in path else "?"
+    target = f"{path}{separator}{urlencode(params, quote_via=quote)}" if params else path
+    if fragment:
+        target = f"{target}#{fragment}"
+    return RedirectResponse(url=target, status_code=303)
+
+
+@router.get("/bots")
 async def bots_page(request: Request):
-    db = get_session()
-    try:
-        bots = db.scalars(select(Bot).where(Bot.deleted_at.is_(None)).order_by(Bot.id.desc())).all()
-        # 列表需要稳定的计数键，模板不再触碰已删除的分组、模板、标签和环境关系。
-        channels_by_bot: dict[int, list[Channel]] = {}
-        for channel in db.scalars(select(Channel).where(Channel.deleted_at.is_(None)).order_by(Channel.id.asc())).all():
-            channels_by_bot.setdefault(int(channel.bot_id), []).append(channel)
-        bot_rows = [
-            {
-                "bot": bot,
-                "identity": bot_identity(bot.name, channels_by_bot.get(int(bot.id), [])),
-                "channel_count": db.scalar(select(func.count(Channel.id)).where(Channel.bot_id == bot.id, Channel.deleted_at.is_(None))) or 0,
-                "binding_count": db.scalar(select(func.count(BotPlugin.id)).where(BotPlugin.bot_id == bot.id)) or 0,
-            }
-            for bot in bots
-        ]
-        return render(
-            request,
-            "bots.html",
-            page_title="机器人管理",
-            bot_rows=bot_rows,
-            bot_count=len(bot_rows),
-            notice=request.query_params.get("notice", ""),
-            notice_tone=request.query_params.get("tone", ""),
-        )
-    finally:
-        db.close()
+    """机器人列表已合并至账号接入工作台，保留 303 平滑重定向。"""
+
+    return _redirect_with_notice("/channels", request)
 
 
-@router.get("/bots/{bot_id}", response_class=HTMLResponse)
+@router.get("/bots/{bot_id}")
 async def bot_detail_page(request: Request, bot_id: int, return_to: str = ""):
+    """按关联未删渠道数量重定向至对应账号工作台或孤儿记录区域。"""
+
     db = get_session()
     try:
         bot = get_bot(db, bot_id)
         if not bot:
             raise HTTPException(status_code=404, detail="Bot not found")
-        channels = db.scalars(select(Channel).where(Channel.bot_id == bot_id, Channel.deleted_at.is_(None)).order_by(Channel.id.desc())).all()
-        bindings = db.scalars(select(BotPlugin).where(BotPlugin.bot_id == bot_id, BotPlugin.status != "unbound").order_by(BotPlugin.id.desc())).all()
-        conversation_count = db.scalar(select(func.count(Conversation.id)).where(Conversation.bot_id == bot_id)) or 0
-        return render(
+        channel_ids = list(
+            db.scalars(
+                select(Channel.id)
+                .where(Channel.bot_id == bot_id, Channel.deleted_at.is_(None))
+                .order_by(Channel.id.asc())
+            ).all()
+        )
+    finally:
+        db.close()
+
+    if len(channel_ids) == 1:
+        return _redirect_with_notice(f"/channels/{channel_ids[0]}", request)
+    if len(channel_ids) > 1:
+        return _redirect_with_notice(f"/channels?bot_id={bot_id}", request)
+    return _redirect_with_notice("/channels", request, fragment="orphan-bots")
+
+
+@router.post("/bots/{bot_id}/release-orphan")
+async def release_orphan_bot_action(request: Request, bot_id: int, csrf_token: str = Form("")):
+    """仅允许租户管理员软删无关联未删渠道的孤儿记录并释放占用额度。"""
+
+    principal = enforce_role(request, "tenant_admin")
+    db = get_session()
+    try:
+        require_tenant_csrf(db, request, csrf_token or _csrf_from_header(request))
+        require_tenant_mutation_allowed(principal)
+        bot = get_bot(db, bot_id)
+        if not bot or bot.tenant_id != principal.tenant_id:
+            raise HTTPException(status_code=404, detail="Bot not found")
+        active_channels = int(
+            db.scalar(
+                select(func.count(Channel.id)).where(Channel.bot_id == bot.id, Channel.deleted_at.is_(None))
+            )
+            or 0
+        )
+        if active_channels > 0:
+            message = "该记录仍关联账号，请先在账号设置中停用并删除对应账号"
+            if request.headers.get("X-Requested-With") == "fetch":
+                return JSONResponse({"ok": False, "notice": message, "detail": message}, status_code=409)
+            raise HTTPException(status_code=409, detail=message)
+        current = now_shanghai()
+        for binding in list(bot.plugin_bindings):
+            _stop_binding_connection_if_needed(binding)
+        bot.deleted_at = current
+        bot.is_enabled = False
+        bot.status = "deleted"
+        for quota_binding in db.scalars(
+            select(BotBinding).where(BotBinding.bot_id == bot.id, BotBinding.status.in_(("active", "disabled")))
+        ).all():
+            quota_binding.status = "released"
+            quota_binding.released_at = current
+            quota_binding.release_reason = "租户清理孤儿记录"
+        db.commit()
+        record_audit(db, "bot.release-orphan", "bot", bot.id, f"name={bot.name}")
+        return _completed_operation_response(
             request,
-            "bot_detail.html",
-            page_title=f"机器人详情 · {bot.name}",
-            bot=bot,
-            bot_ident=bot_identity(bot.name, list(reversed(channels))),
-            channels=channels,
-            bindings=bindings,
-            channel_count=len(channels),
-            binding_count=len(bindings),
-            conversation_count=conversation_count,
-            notice=request.query_params.get("notice", ""),
-            notice_tone=request.query_params.get("tone", ""),
-            back_href=safe_return_to(return_to, detail_fallback("/bots")),
+            f"已清理孤儿记录「{bot.name}」并释放额度",
+            "/channels#orphan-bots",
+            ok=True,
         )
     finally:
         db.close()

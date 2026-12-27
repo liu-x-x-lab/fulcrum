@@ -2,11 +2,17 @@
 
 from typing import Any, Mapping
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.entities import BotPlugin, Plugin
 from app.services.plugin_runtime import get_plugin_runtime_meta, get_plugin_runtime_meta_map
-from app.services.plugin_schemas import build_plugin_config_view, dump_config_json, parse_config_json
+from app.services.plugin_schemas import (
+    build_plugin_config_view,
+    dump_config_json,
+    missing_required_config_fields,
+    parse_config_json,
+)
 from app.services.plugin_secrets import decrypt_plugin_secret_config
 from app.services.runtime import build_binding_dispatch_view, build_binding_runtime_view
 
@@ -187,3 +193,52 @@ def build_plugin_filter_options(
         "execution_states": [("", "全部"), ("executable", "可执行"), ("non-executable", "不可执行")],
         "manifest_states": [("", "全部"), ("valid", "有效"), ("invalid", "无效"), ("warning", "警告")],
     }
+
+
+def build_plugin_binding_summary(
+    db: Session,
+    plugins: list[Plugin],
+    *,
+    active_channels: list[dict[str, object]],
+) -> dict[int, dict[str, object]]:
+    """按插件汇总账号绑定态与必填配置缺失项，供单账号 1 步启用与多账号卡片复用。"""
+
+    bot_ids = sorted({int(ch["bot_id"]) for ch in active_channels if ch.get("bot_id")})
+    single_bot_id = bot_ids[0] if len(active_channels) == 1 and len(bot_ids) == 1 else None
+    bindings_by_plugin: dict[int, list[BotPlugin]] = {}
+    if bot_ids and plugins:
+        plugin_ids = [int(plugin.id) for plugin in plugins]
+        for binding in db.scalars(
+            select(BotPlugin).where(
+                BotPlugin.bot_id.in_(bot_ids),
+                BotPlugin.plugin_id.in_(plugin_ids),
+                BotPlugin.status != "unbound",
+            )
+        ).all():
+            bindings_by_plugin.setdefault(int(binding.plugin_id), []).append(binding)
+
+    total_accounts = len(active_channels)
+    summary: dict[int, dict[str, object]] = {}
+    for plugin in plugins:
+        pid = int(plugin.id)
+        rows = bindings_by_plugin.get(pid, [])
+        enabled_count = sum(1 for item in rows if item.status == "enabled")
+        single_binding = next((item for item in rows if single_bot_id is not None and int(item.bot_id) == single_bot_id), None)
+        if single_binding is not None:
+            secrets = decrypt_plugin_secret_config(
+                tenant_id=int(single_binding.tenant_id),
+                binding_id=int(single_binding.id),
+                encrypted=single_binding.secret_config_encrypted,
+            )
+            missing_fields = missing_required_config_fields(plugin.code, single_binding.config_json, secret_config=secrets)
+        else:
+            missing_fields = missing_required_config_fields(plugin.code, None, secret_config={})
+        summary[pid] = {
+            "enabled_count": enabled_count,
+            "bound_count": len(rows),
+            "total_accounts": total_accounts,
+            "single_enabled": bool(single_binding and single_binding.status == "enabled"),
+            "single_binding_id": int(single_binding.id) if single_binding is not None else None,
+            "missing_required_fields": missing_fields,
+        }
+    return summary

@@ -5,9 +5,10 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, RedirectResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.entities import BotPlugin, Channel, Chatroom
+from app.models.entities import BotPlugin, Channel, Chatroom, GroupPluginScope, Plugin
 from app.services.crud import get_channel
 from app.services.group_features.registry import get_feature as get_group_feature
 from app.services.group_features.view import (
@@ -20,6 +21,11 @@ from app.services.group_plugin_settings import (
     save_group_plugin_settings,
 )
 from app.services.ops import record_audit
+from app.services.plugin_governance import blocked_plugin_codes
+from app.services.plugin_schemas import missing_required_config_fields
+from app.services.plugin_secrets import decrypt_plugin_secret_config
+from app.services.runtime import compute_binding_runtime
+from app.services.tenant_admin import require_tenant_mutation_allowed
 from app.services.wechat_ipad import (
     reset_wechat_ipad_chatroom_scope,
     update_wechat_ipad_chatroom_scope_enabled,
@@ -436,7 +442,7 @@ async def set_wechat_ipad_chatroom_scope_mode_action(
                     operator_id=user.user_id,
                     audit_note="群级开关恢复继承",
                 )
-            message = "群插件已恢复继承 bot 级状态"
+            message = "群插件已恢复继承账号级状态"
         else:
             raise HTTPException(status_code=400, detail="Invalid scope mode")
         # 群权限模式是运维人员在页面上直接操作的状态，先显式提交业务变更，再记录审计，避免依赖审计函数的隐式提交。
@@ -452,5 +458,118 @@ async def set_wechat_ipad_chatroom_scope_mode_action(
         if request.headers.get("X-Requested-With") == "fetch":
             return JSONResponse({"ok": False, "notice": f"群权限保存失败：{exc}"}, status_code=400)
         return RedirectResponse(url=preserve_return_to(request, f"/channels/{channel_id}/chatrooms/{chatroom_id}?tab=plugins&notice={quote('群权限保存失败：' + str(exc))}"), status_code=303)
+    finally:
+        db.close()
+
+
+@router.post("/channels/{channel_id}/chatrooms/{chatroom_id}/plugins/enable-group")
+async def enable_chatroom_plugin_action(
+    request: Request,
+    channel_id: int,
+    chatroom_id: int,
+    plugin_id: int = Form(...),
+    csrf_token: str = Form(""),
+):
+    """群内反向「在本群启用」：单事务原子绑定并仅开启本群，绝不污染同账号其他群。"""
+
+    user = enforce_role(request, "ops")
+    db = get_session()
+    try:
+        require_tenant_csrf(db, request, csrf_token or _csrf_from_header(request))
+        require_tenant_mutation_allowed(user)
+        channel, room = _group_plugin_settings_target(db, channel_id, chatroom_id)
+        plugin = db.get(Plugin, plugin_id)
+        if not plugin or plugin.missing_at is not None or plugin.code in blocked_plugin_codes(db, user.tenant_id):
+            raise HTTPException(status_code=404, detail="插件不存在或当前不可用")
+
+        binding = db.scalar(
+            select(BotPlugin).where(BotPlugin.bot_id == channel.bot_id, BotPlugin.plugin_id == plugin.id)
+        )
+        if binding is not None:
+            secrets = decrypt_plugin_secret_config(
+                tenant_id=int(binding.tenant_id),
+                binding_id=int(binding.id),
+                encrypted=binding.secret_config_encrypted,
+            )
+            missing_fields = missing_required_config_fields(plugin.code, binding.config_json, secret_config=secrets)
+        else:
+            missing_fields = missing_required_config_fields(plugin.code, None, secret_config={})
+
+        if binding is None:
+            target_status = "disabled" if missing_fields else "enabled"
+            binding = BotPlugin(
+                tenant_id=channel.tenant_id,
+                bot_id=channel.bot_id,
+                plugin_id=plugin.id,
+                status=target_status,
+                runtime_status="running" if target_status == "enabled" else "disabled",
+                config_json=None,
+                group_default_enabled=False,
+            )
+            db.add(binding)
+            db.flush()
+        elif binding.status == "unbound":
+            target_status = "disabled" if missing_fields else "enabled"
+            binding.status = target_status
+            binding.group_default_enabled = False
+            binding.runtime_status = compute_binding_runtime(binding)
+            db.flush()
+        elif binding.status != "enabled" and not missing_fields:
+            binding.status = "enabled"
+            binding.runtime_status = compute_binding_runtime(binding)
+
+        scope = db.scalar(
+            select(GroupPluginScope).where(
+                GroupPluginScope.tenant_id == channel.tenant_id,
+                GroupPluginScope.channel_id == channel.id,
+                GroupPluginScope.chatroom_id == room.id,
+                GroupPluginScope.bot_plugin_id == binding.id,
+            )
+        )
+        if scope is None:
+            scope = GroupPluginScope(
+                tenant_id=channel.tenant_id,
+                channel_id=channel.id,
+                chatroom_id=room.id,
+                bot_plugin_id=binding.id,
+                enabled=True,
+                scope_status="overridden",
+            )
+            db.add(scope)
+        else:
+            scope.enabled = True
+            scope.scope_status = "overridden"
+
+        db.commit()
+        record_audit(
+            db,
+            "channel.chatroom-plugin.enable-group",
+            "group_plugin_scope",
+            binding.id,
+            f"chatroom={room.id}, plugin={plugin.id}, needs_config={bool(missing_fields)}",
+        )
+        notice = (
+            f"已在本群添加「{plugin.display_name}」，还差必填配置（{'、'.join(missing_fields)}）即可生效"
+            if missing_fields
+            else f"已在本群启用「{plugin.display_name}」（不影响其他群）"
+        )
+        return JSONResponse(
+            {
+                "ok": True,
+                "binding_id": int(binding.id),
+                "plugin_id": int(plugin.id),
+                "needs_config": bool(missing_fields),
+                "missing_fields": missing_fields,
+                "config_url": f"/plugins/{plugin.id}?focus_binding={binding.id}#binding-{binding.id}",
+                "redirect_url": f"/channels/{channel.id}/chatrooms/{room.id}?tab=capabilities&focus_plugin={binding.id}",
+                "notice": notice,
+            }
+        )
+    except HTTPException:
+        db.rollback()
+        raise
+    except ValueError as exc:
+        db.rollback()
+        return JSONResponse({"ok": False, "notice": str(exc)}, status_code=400)
     finally:
         db.close()

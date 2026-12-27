@@ -97,7 +97,8 @@ def build_chatroom_plugin_directory(
     """单插件群设置目录；保存的群开关和机器人总开关分别展示。"""
 
     options = chatroom_plugin_options(db, tenant_id)
-    selected = {item["id"]: item for item in options}.get(plugin_id)
+    effective_plugin_id = int(options[0]["id"]) if plugin_id == 0 and options else int(plugin_id)
+    selected = {item["id"]: item for item in options}.get(effective_plugin_id)
     q = (keyword or "").strip()[:100]
     scope_status = scope_status if scope_status in {"enabled", "disabled"} else ""
     scope_source = scope_source if scope_source in {"inherited", "overridden"} else ""
@@ -114,7 +115,7 @@ def build_chatroom_plugin_directory(
     stmt = (
         select(Chatroom, Channel, BotPlugin, GroupPluginScope)
         .join(Channel, Channel.id == Chatroom.channel_id)
-        .join(BotPlugin, (BotPlugin.bot_id == Chatroom.bot_id) & (BotPlugin.plugin_id == plugin_id))
+        .join(BotPlugin, (BotPlugin.bot_id == Chatroom.bot_id) & (BotPlugin.plugin_id == effective_plugin_id))
         .outerjoin(GroupPluginScope, (GroupPluginScope.chatroom_id == Chatroom.id) & (GroupPluginScope.channel_id == Channel.id) & (GroupPluginScope.bot_plugin_id == BotPlugin.id) & (GroupPluginScope.tenant_id == tenant_id))
         .where(
             Chatroom.tenant_id == tenant_id,

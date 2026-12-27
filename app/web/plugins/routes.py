@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.tenant_context import require_tenant_id
-from app.models.entities import Bot, BotPlugin, Conversation, Plugin
+from app.models.entities import Bot, BotPlugin, Channel, Conversation, Plugin
 from app.schemas.forms import BotPluginBindCreate
 from app.services.crud import (
     bind_plugin,
@@ -29,11 +29,20 @@ from app.services.plugin_runtime import (
     get_plugin_runtime_meta,
     get_plugin_runtime_meta_map,
 )
-from app.services.plugin_schemas import PluginConfigMergeResult, build_plugin_config_view, merge_schema_config
+from app.services.plugin_schemas import (
+    PluginConfigMergeResult,
+    build_plugin_config_view,
+    merge_schema_config,
+    missing_required_config_fields,
+)
+from app.services.plugin_secrets import decrypt_plugin_secret_config
 from app.services.runtime import compute_binding_runtime, persist_binding_execution, reload_binding
+from app.services.saas_auth import has_tenant_role
+from app.services.tenant_admin import TenantPolicyError, require_tenant_mutation_allowed
 from app.web.auth_common import require_tenant_csrf
 from app.web.plugins.views import (
     build_binding_schema_cards_with_dispatch,
+    build_plugin_binding_summary,
     build_plugin_filter_options,
     build_plugin_runtime_summary,
     plugin_matches_filters,
@@ -51,10 +60,56 @@ from app.web.shared.queries import build_bot_name_map
 router = APIRouter()
 
 
+def _is_subscription_readonly(principal) -> bool:
+    try:
+        require_tenant_mutation_allowed(principal)
+    except TenantPolicyError:
+        return True
+    return False
+
+
+def _active_channel_context(db: Session, plugins: list[Plugin], user) -> dict[str, object]:
+    channels = list(
+        db.scalars(
+            select(Channel).where(Channel.deleted_at.is_(None)).order_by(Channel.id.asc())
+        ).all()
+    )
+    active_channels = [
+        {
+            "id": int(item.id),
+            "bot_id": int(item.bot_id),
+            "name": item.name,
+            "channel_type": item.channel_type,
+            "is_enabled": bool(item.is_enabled),
+        }
+        for item in channels
+    ]
+    unique_bots = {item["bot_id"] for item in active_channels}
+    single_account_mode = len(active_channels) == 1 and len(unique_bots) == 1
+    single_account = (
+        {
+            "channel_id": active_channels[0]["id"],
+            "bot_id": active_channels[0]["bot_id"],
+            "name": active_channels[0]["name"],
+        }
+        if single_account_mode
+        else None
+    )
+    return {
+        "active_channels": active_channels,
+        "single_account_mode": single_account_mode,
+        "single_account": single_account,
+        "plugin_binding_summary": build_plugin_binding_summary(db, plugins, active_channels=active_channels),
+        "can_manage_plugins": has_tenant_role(user, "operator"),
+        "subscription_readonly": _is_subscription_readonly(user),
+    }
+
+
 @router.get("/plugins", response_class=HTMLResponse)
 async def plugins_page(request: Request):
     """插件目录用功能卡片展示名称、版本和完整介绍；按机器人启停、绑定和配置由详情页承接。"""
 
+    user = require_user(request)
     db = get_session()
     try:
         sync_plugins_from_directory(db)
@@ -80,6 +135,7 @@ async def plugins_page(request: Request):
                 manifest_state=manifest_filter,
             )
         ]
+        account_ctx = _active_channel_context(db, plugins, user)
         return render(
             request,
             "plugins.html",
@@ -98,6 +154,7 @@ async def plugins_page(request: Request):
             filtered_plugin_count=len(filtered_plugins),
             total_plugin_count=len(plugins),
             notice=request.query_params.get("notice", ""),
+            **account_ctx,
         )
     finally:
         db.close()
@@ -169,6 +226,7 @@ async def plugin_runtime_page(request: Request):
 
 @router.get("/plugins/{plugin_id}", response_class=HTMLResponse)
 async def plugin_detail_page(request: Request, plugin_id: int):
+    user = require_user(request)
     db = get_session()
     try:
         sync_plugins_from_directory(db)
@@ -179,6 +237,7 @@ async def plugin_detail_page(request: Request, plugin_id: int):
         plugin_runtime_info = get_plugin_runtime_meta(plugin.code)
         for binding in bindings:
             binding.runtime_status = compute_binding_runtime(binding)
+        account_ctx = _active_channel_context(db, [plugin], user)
         return render(
             request,
             "plugin_detail.html",
@@ -193,6 +252,7 @@ async def plugin_detail_page(request: Request, plugin_id: int):
             bot_name_map=bot_name_map,
             runtime_summary=build_plugin_runtime_summary([plugin], bindings, runtime_map={plugin.code: plugin_runtime_info}),
             notice=request.query_params.get("notice", ""),
+            **account_ctx,
         )
     finally:
         db.close()
@@ -232,49 +292,66 @@ def _safe_plugin_next(value: str, default: str) -> str:
 @router.post("/plugins/bind")
 async def bind_plugin_action(
     request: Request,
-    bot_id: int = Form(...),
+    bot_id: int | None = Form(None),
     plugin_id: int = Form(...),
     status: str = Form("enabled"),
     config_json: str = Form(""),
     group_default_enabled: bool = Form(False),
     csrf_token: str = Form(""),
 ):
-    enforce_role(request, "ops")
+    principal = enforce_role(request, "ops")
     db = get_session()
     try:
         require_tenant_csrf(db, request, csrf_token or _csrf_from_header(request))
+        require_tenant_mutation_allowed(principal)
         plugin = _get_tenant_usable_plugin(db, plugin_id)
-        if get_bot(db, bot_id) is None:
-            raise HTTPException(status_code=404, detail="机器人不存在")
         form = await request.form()
+        raw_bot_ids = [int(value) for value in form.getlist("bot_ids") if str(value).isdigit()]
+        if not raw_bot_ids and bot_id is not None:
+            raw_bot_ids = [int(bot_id)]
+        target_bot_ids = list(dict.fromkeys(raw_bot_ids))
+        if not target_bot_ids:
+            raise HTTPException(status_code=400, detail="请至少选择一个账号")
+        for target_bot_id in target_bot_ids:
+            if get_bot(db, target_bot_id) is None:
+                raise HTTPException(status_code=404, detail="账号不存在")
         try:
             if plugin.code == "maibot_adapter":
                 if config_json.strip() or any(key.startswith(("schema__", "schema_clear__")) for key in form):
                     raise ValueError("请先绑定机器人，再在 MaiBot 专用连接页面保存配置")
-                existing = db.scalar(select(BotPlugin).where(BotPlugin.bot_id == bot_id, BotPlugin.plugin_id == plugin_id))
-                if existing is not None and existing.status != "unbound":
-                    raise ValueError("此机器人已绑定 MaiBot，请在专用连接页面管理配置")
-                merged_config = PluginConfigMergeResult(config_json=existing.config_json if existing else None)
+                for target_bot_id in target_bot_ids:
+                    existing = db.scalar(select(BotPlugin).where(BotPlugin.bot_id == target_bot_id, BotPlugin.plugin_id == plugin_id))
+                    if existing is not None and existing.status != "unbound":
+                        raise ValueError("此机器人已绑定 MaiBot，请在专用连接页面管理配置")
+                merged_config = PluginConfigMergeResult(config_json=None)
             else:
                 merged_config = merge_schema_config(plugin.code, form, fallback_config_json=config_json or None)
         except ValueError as exc:
             # 公共发送策略必须在创建绑定之前完整校验，不把无效区间存成半成品。
             return JSONResponse({"ok": False, "notice": str(exc)}, status_code=400)
-        payload = BotPluginBindCreate(
-            bot_id=bot_id,
-            plugin_id=plugin_id,
-            status=status,
-            config_json=merged_config.config_json,
-            group_default_enabled=group_default_enabled,
-        )
-        binding = bind_plugin(
-            db,
-            payload,
-            secret_config_patch=merged_config.secret_patch,
-            clear_secret_fields=merged_config.clear_secret_fields,
-        )
-        record_audit(db, "plugin.bind", "bot_plugin", binding.id, f"bot={binding.bot_id}, plugin={binding.plugin_id}")
-        return RedirectResponse(url=f"/plugins/{plugin_id}?notice=" + quote("插件绑定已保存"), status_code=303)
+        for target_bot_id in target_bot_ids:
+            existing = db.scalar(select(BotPlugin).where(BotPlugin.bot_id == target_bot_id, BotPlugin.plugin_id == plugin_id))
+            binding_config_json = (
+                (existing.config_json if existing else None)
+                if plugin.code == "maibot_adapter"
+                else merged_config.config_json
+            )
+            payload = BotPluginBindCreate(
+                bot_id=target_bot_id,
+                plugin_id=plugin_id,
+                status=status,
+                config_json=binding_config_json,
+                group_default_enabled=group_default_enabled,
+            )
+            binding = bind_plugin(
+                db,
+                payload,
+                secret_config_patch=merged_config.secret_patch,
+                clear_secret_fields=merged_config.clear_secret_fields,
+            )
+            record_audit(db, "plugin.bind", "bot_plugin", binding.id, f"bot={binding.bot_id}, plugin={binding.plugin_id}")
+        notice = "插件绑定已保存" if len(target_bot_ids) == 1 else f"已为 {len(target_bot_ids)} 个账号绑定插件"
+        return RedirectResponse(url=f"/plugins/{plugin_id}?notice=" + quote(notice), status_code=303)
     finally:
         db.close()
 
@@ -328,13 +405,14 @@ async def toggle_plugin_direct_action(
 ):
     """插件页里按机器人启停插件的开关:点击即保存,提交目标状态(幂等),返回 JSON 供页面脚本更新状态标签并弹出提示。
 
-    还没绑定过的插件第一次打开时会自动创建绑定并启用;关闭一个没绑定过的插件什么也不用做。
+    首次自动绑定默认 group_default_enabled=False；存在必填配置缺失时创建禁用绑定并返回 needs_config 引导补填。
     """
 
-    enforce_role(request, "ops")
+    principal = enforce_role(request, "ops")
     db = get_session()
     try:
         require_tenant_csrf(db, request, csrf_token or _csrf_from_header(request))
+        require_tenant_mutation_allowed(principal)
         plugin = db.get(Plugin, plugin_id)
         bot = get_bot(db, bot_id)
         if not plugin or not bot:
@@ -342,6 +420,53 @@ async def toggle_plugin_direct_action(
         if enabled and plugin.code in blocked_plugin_codes(db, _current_tenant_id()):
             raise HTTPException(status_code=403, detail="该插件已被平台停用或对当前租户不可用")
         binding = db.scalar(select(BotPlugin).where(BotPlugin.bot_id == bot_id, BotPlugin.plugin_id == plugin_id))
+        if enabled:
+            if binding is not None:
+                secrets = decrypt_plugin_secret_config(
+                    tenant_id=int(binding.tenant_id),
+                    binding_id=int(binding.id),
+                    encrypted=binding.secret_config_encrypted,
+                )
+                missing_fields = missing_required_config_fields(plugin.code, binding.config_json, secret_config=secrets)
+            else:
+                missing_fields = missing_required_config_fields(plugin.code, None, secret_config={})
+            if missing_fields:
+                if binding is None or binding.status == "unbound":
+                    binding = bind_plugin(
+                        db,
+                        BotPluginBindCreate(
+                            bot_id=bot_id,
+                            plugin_id=plugin_id,
+                            status="disabled",
+                            config_json=binding.config_json if binding else None,
+                            group_default_enabled=False,
+                        ),
+                    )
+                    record_audit(db, "plugin.toggle-direct", "bot_plugin", binding.id, "created=disabled_needs_config")
+                elif binding.status == "enabled":
+                    toggle_binding(db, binding)
+                    record_audit(db, "plugin.toggle-direct", "bot_plugin", binding.id, "status=disabled_needs_config")
+                enabled_count = db.scalar(select(func.count(BotPlugin.id)).where(BotPlugin.bot_id == bot_id, BotPlugin.status == "enabled")) or 0
+                total_count = db.scalar(select(func.count(Plugin.id))) or 0
+                config_url = f"/plugins/{plugin_id}?focus_binding={binding.id}#binding-{binding.id}"
+                return JSONResponse(
+                    {
+                        "ok": True,
+                        "bot_id": bot_id,
+                        "plugin_id": plugin_id,
+                        "is_enabled": False,
+                        "is_bound": True,
+                        "binding_id": binding.id,
+                        "needs_config": True,
+                        "missing_fields": missing_fields,
+                        "config_url": config_url,
+                        "status_label": "待配置",
+                        "status_tone": "warning",
+                        "enabled_count": int(enabled_count),
+                        "total_count": int(total_count),
+                        "notice": f"已绑定，还差必填配置（{'、'.join(missing_fields)}）即可生效",
+                    }
+                )
         if binding and binding.status != "unbound":
             if (binding.status == "enabled") != enabled:
                 toggle_binding(db, binding)
@@ -354,21 +479,24 @@ async def toggle_plugin_direct_action(
         is_enabled = bool(binding and str(binding.status or "").strip() == "enabled")
         enabled_count = db.scalar(select(func.count(BotPlugin.id)).where(BotPlugin.bot_id == bot_id, BotPlugin.status == "enabled")) or 0
         total_count = db.scalar(select(func.count(Plugin.id))) or 0
-        return JSONResponse(
-            {
-                "ok": True,
-                "notice": f"{bot.name} 的 {plugin.display_name} 已{'启用' if is_enabled else '停用'}",
-                "bot_id": bot_id,
-                "plugin_id": plugin_id,
-                "binding_id": binding.id if binding else None,
-                "is_bound": binding is not None,
-                "is_enabled": is_enabled,
-                "status_label": "已启用" if is_enabled else "已停用",
-                "status_tone": "success" if is_enabled else "muted",
-                "enabled_count": int(enabled_count),
-                "total_count": int(total_count),
-            }
-        )
+        payload = {
+            "ok": True,
+            "notice": f"{bot.name} 的 {plugin.display_name} 已{'启用' if is_enabled else '停用'}",
+            "bot_id": bot_id,
+            "plugin_id": plugin_id,
+            "binding_id": binding.id if binding else None,
+            "is_bound": binding is not None,
+            "is_enabled": is_enabled,
+            "needs_config": False,
+            "status_label": "已启用" if is_enabled else "已停用",
+            "status_tone": "success" if is_enabled else "muted",
+            "enabled_count": int(enabled_count),
+            "total_count": int(total_count),
+        }
+        if is_enabled:
+            payload["action_url"] = f"/chatrooms/plugin-scopes?plugin_id={plugin_id}"
+            payload["action_label"] = "去选择生效群聊 →"
+        return JSONResponse(payload)
     finally:
         db.close()
 
@@ -379,16 +507,18 @@ async def edit_plugin_binding_action(
     binding_id: int,
     status: str | None = Form(None),
     config_json: str = Form(""),
+    auto_enable: bool = Form(False),
     csrf_token: str = Form(""),
     next: str = Form(""),
 ):
     """保存绑定配置。启用/停用由单独的开关负责,表单里没带 status 时保持原状态;
-    页面脚本用 fetch 提交时返回 JSON(弹出提示),普通表单提交则跳回 next(只允许本站 /plugins 路径)。"""
+    auto_enable=True 且必填配置补齐时自动启用该绑定。"""
 
-    enforce_role(request, "ops")
+    principal = enforce_role(request, "ops")
     db = get_session()
     try:
         require_tenant_csrf(db, request, csrf_token or _csrf_from_header(request))
+        require_tenant_mutation_allowed(principal)
         binding = get_binding(db, binding_id)
         if not binding:
             raise HTTPException(status_code=404, detail="Binding not found")
@@ -414,10 +544,25 @@ async def edit_plugin_binding_action(
             secret_config_patch=merged_config.secret_patch,
             clear_secret_fields=merged_config.clear_secret_fields,
         )
+        auto_enabled = False
+        if auto_enable and binding.status != "enabled":
+            secrets = decrypt_plugin_secret_config(
+                tenant_id=int(binding.tenant_id),
+                binding_id=int(binding.id),
+                encrypted=binding.secret_config_encrypted,
+            )
+            if not missing_required_config_fields(plugin_code, binding.config_json, secret_config=secrets):
+                binding.status = "enabled"
+                binding.runtime_status = compute_binding_runtime(binding)
+                db.commit()
+                auto_enabled = True
         record_audit(db, "plugin.update", "bot_plugin", binding.id, f"status={binding.status}")
-        notice = "插件绑定配置已保存"
+        notice = "配置已保存并自动启用" if auto_enabled else "插件绑定配置已保存"
         if request.headers.get("x-requested-with") == "fetch":
-            return JSONResponse({"ok": True, "notice": notice})
+            payload = {"ok": True, "notice": notice}
+            if auto_enable:
+                payload["is_enabled"] = binding.status == "enabled"
+            return JSONResponse(payload)
         return RedirectResponse(url=f"{_safe_plugin_next(next, '/plugins/runtime')}?notice={quote(notice)}", status_code=303)
     finally:
         db.close()

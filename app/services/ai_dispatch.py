@@ -234,10 +234,10 @@ def test_connection(config: ModelConfig) -> tuple[bool, str]:
         client = _build_client(config)
         result = client.generate(user_prompt="请只回复：ok", timeout_seconds=MODEL_TIMEOUT_SECONDS, max_tokens=TEST_MAX_TOKENS)
     except PluginTextGenerationError as exc:
-        return False, str(exc)
+        return False, ai_providers.translate_upstream_error(detail=str(exc), capability="chat")
     except Exception:
         logger.exception("ai connection test failed")
-        return False, "连接失败，请检查接口地址、模型名称和密钥"
+        return False, ai_providers.translate_upstream_error(capability="chat")
     return True, f"连接成功，模型回复：{result.text[:40]}"
 
 

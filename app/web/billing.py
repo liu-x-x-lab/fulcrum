@@ -27,14 +27,17 @@ from app.services.billing import (
     list_tenant_orders,
     submit_payment_evidence,
 )
+from app.services.onboarding import build_onboarding_progress
 from app.services.payment_gateways.manual import ManualPaymentGateway
 from app.services.saas_auth import has_tenant_role
+from app.services.tenant_admin import TenantPolicyError, require_tenant_mutation_allowed
 from app.web.auth_common import (
     TENANT_CSRF_COOKIE,
     TENANT_LOGOUT_PATH,
     TENANT_PASSWORD_PATH,
     require_tenant_csrf,
 )
+from app.web.shared.access import get_session
 from app.web.tenant_navigation import build_tenant_navigation
 
 
@@ -239,19 +242,54 @@ def _render_order_detail(
 
 @router.get("/onboarding", response_class=HTMLResponse)
 async def account_onboarding_page(request: Request):
-    """展示注册后的试用状态和三个主要下一步。"""
+    """展示 4 步实时上手进度与当前套餐额度摘要；严守平台会话与租户会话分离。"""
 
     principal = _require_principal(request)
     with SessionLocal() as db:
         subscription = get_current_subscription(db, tenant_id=principal.tenant_id)
-        context = _tenant_context(
-            request,
-            page_title="开始使用 Fulcrum",
-            notice=request.query_params.get("notice", ""),
-            notice_tone=request.query_params.get("tone", ""),
-            subscription=subscription,
+        used_bot_count = int(
+            db.scalar(
+                select(func.count(BotBinding.id)).where(
+                    BotBinding.tenant_id == principal.tenant_id,
+                    BotBinding.status.in_(("active", "disabled")),
+                )
+            )
+            or 0
         )
-        return templates.TemplateResponse(request, "account_onboarding.html", context)
+        bot_limit = (
+            int(subscription.fulfilled_order.bot_limit_snapshot)
+            if subscription is not None and subscription.fulfilled_order is not None
+            else (int(subscription.plan.bot_limit) if subscription is not None and subscription.plan is not None else 0)
+        )
+    try:
+        require_tenant_mutation_allowed(principal)
+        subscription_readonly = False
+    except TenantPolicyError:
+        subscription_readonly = True
+    can_manage_admin = _can_manage_billing(principal)
+    can_operate = bool(can_manage_admin or has_tenant_role(principal, "operator"))
+    with get_session() as tenant_db:
+        onboarding = build_onboarding_progress(
+            tenant_db,
+            principal.tenant_id,
+            can_manage_admin=can_manage_admin,
+            can_operate=can_operate,
+            subscription_readonly=subscription_readonly,
+        )
+    context = _tenant_context(
+        request,
+        page_title="快速上手指南",
+        notice=request.query_params.get("notice", ""),
+        notice_tone=request.query_params.get("tone", ""),
+        subscription=subscription,
+        used_bot_count=used_bot_count,
+        bot_limit=bot_limit,
+        onboarding=onboarding,
+        subscription_readonly=subscription_readonly,
+        can_manage_admin=can_manage_admin,
+        can_operate=can_operate,
+    )
+    return templates.TemplateResponse(request, "account_onboarding.html", context)
 
 
 @router.get("/billing", response_class=HTMLResponse)

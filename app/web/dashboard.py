@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta
 import subprocess
+from urllib.parse import quote
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
@@ -16,6 +17,7 @@ from app.models.entities import (
     Bot,
     BotPlugin,
     Channel,
+    Chatroom,
     Conversation,
     ErrorLog,
     Message,
@@ -25,9 +27,20 @@ from app.models.entities import (
     PluginExecutionLog,
     TaskJob,
 )
+from app.services import ai_dispatch
+from app.services.account_identity import account_identity
+from app.services.account_presence import build_account_presence
+from app.services.channel_labels import get_channel_type_label
 from app.services.identity_directory import IdentityDirectory
+from app.services.onboarding import build_onboarding_progress
+from app.services.saas_auth import has_tenant_role
+from app.services.tenant_admin import TenantPolicyError, require_tenant_mutation_allowed
+from app.services.wechat_webridge import (
+    friend_requests as webridge_friend_requests,
+    group_invitations as webridge_group_invitations,
+)
 from app.web.channels.definitions import BUILTIN_CHANNEL_TYPES
-from app.web.shared.access import get_session
+from app.web.shared.access import get_session, require_user
 from app.web.shared.presentation import render
 
 
@@ -257,13 +270,14 @@ def build_dashboard_trend_series(
 def build_dashboard_rankings(db: Session) -> dict[str, list[dict[str, object]]]:
     since_24h = now_shanghai() - timedelta(hours=24)
 
-    bot_rows = db.execute(
-        select(Bot.id, Bot.name, func.count(Message.id).label("message_count"))
-        .join(Conversation, and_(Conversation.bot_id == Bot.id, Bot.deleted_at.is_(None)))
+    account_rows = db.execute(
+        select(Channel.id, Channel.name, func.count(Message.id).label("message_count"))
+        .join(Conversation, and_(Conversation.channel_id == Channel.id, Channel.deleted_at.is_(None)))
+        .join(Bot, and_(Conversation.bot_id == Bot.id, Bot.deleted_at.is_(None)))
         .join(Message, Message.conversation_id == Conversation.id)
-        .where(Message.created_at >= since_24h, Message.direction == "in", Bot.deleted_at.is_(None))
-        .group_by(Bot.id, Bot.name)
-        .order_by(func.count(Message.id).desc(), Bot.id.asc())
+        .where(Message.created_at >= since_24h, Message.direction == "in", Channel.deleted_at.is_(None))
+        .group_by(Channel.id, Channel.name)
+        .order_by(func.count(Message.id).desc(), Channel.id.asc())
     ).all()
     chatroom_rows = db.execute(
         select(
@@ -316,6 +330,22 @@ def build_dashboard_rankings(db: Session) -> dict[str, list[dict[str, object]]]:
     for channel_id_value, sender_ids in user_ids_by_channel.items():
         identity_directory.preload(channel_id_value, sender_ids)
 
+    chatroom_id_map: dict[tuple[int, str], int] = {}
+    if chatroom_rows:
+        room_ch_ids = {int(row.channel_id or 0) for row in chatroom_rows if row.channel_id}
+        room_ext_ids = {str(row.external_id) for row in chatroom_rows if row.external_id}
+        if room_ch_ids and room_ext_ids:
+            for room_id, ch_id, ext_id in db.execute(
+                select(Chatroom.id, Chatroom.channel_id, Chatroom.external_id)
+                .join(Channel, Channel.id == Chatroom.channel_id)
+                .where(
+                    Channel.deleted_at.is_(None),
+                    Chatroom.channel_id.in_(room_ch_ids),
+                    Chatroom.external_id.in_(room_ext_ids),
+                )
+            ).all():
+                chatroom_id_map[(int(ch_id), str(ext_id))] = int(room_id)
+
     plugin_rows = db.execute(
         select(
             PluginExecutionLog.plugin_code,
@@ -331,36 +361,86 @@ def build_dashboard_rankings(db: Session) -> dict[str, list[dict[str, object]]]:
         .order_by(func.count(PluginExecutionLog.id).desc(), PluginExecutionLog.plugin_code.asc())
         .limit(10)
     ).all()
+    plugin_meta_map: dict[str, tuple[int, str]] = {}
+    plugin_codes = [str(row.plugin_code) for row in plugin_rows if row.plugin_code]
+    if plugin_codes:
+        for pid, pcode, pname in db.execute(
+            select(Plugin.id, Plugin.code, Plugin.display_name).where(Plugin.code.in_(plugin_codes))
+        ).all():
+            plugin_meta_map[str(pcode)] = (int(pid), str(pname or pcode))
 
-    return {
-        "bots": [
-            {"label": str(row.name or f"Bot #{row.id}"), "value": int(row.message_count or 0), "href": f"/bots/{int(row.id)}"}
-            for row in bot_rows[:10]
-        ],
-        "chatrooms": [
+    account_ranking = [
+        {"label": str(row.name or f"账号 #{row.id}"), "value": int(row.message_count or 0), "href": f"/channels/{int(row.id)}"}
+        for row in account_rows[:10]
+    ]
+    chatroom_ranking = []
+    for row in chatroom_rows:
+        ch_id = int(row.channel_id or 0)
+        room_id = chatroom_id_map.get((ch_id, str(row.external_id)))
+        chatroom_ranking.append(
             {
                 # 群名优先取群档案，其次会话标题；两者都没有时才退回群 ID。
-                "identity": identity_directory.get(int(row.channel_id or 0), row.external_id, row.title),
+                "identity": identity_directory.get(ch_id, row.external_id, row.title),
                 "value": int(row.message_count or 0),
+                "href": f"/channels/{ch_id}/chatrooms/{room_id}" if room_id else "",
             }
-            for row in chatroom_rows
-        ],
-        "users": [
+        )
+    user_ranking = []
+    for row in user_rows:
+        ident = identity_directory.get(int(row.channel_id or 0), row.sender_id, row.sender_name)
+        query_term = str(ident.get("name") or ident.get("external_id") or "").strip()
+        user_ranking.append(
             {
-                "identity": identity_directory.get(int(row.channel_id or 0), row.sender_id, row.sender_name),
+                "identity": ident,
                 "value": int(row.message_count or 0),
+                "href": f"/contacts?q={quote(query_term)}" if query_term else "",
             }
-            for row in user_rows
-        ],
-        "plugins": [
-            {"label": str(row.plugin_code or "-"), "value": int(row.trigger_count or 0), "sub_label": f"自动出站 {int(row.outbound_count or 0)}"}
-            for row in plugin_rows
-        ],
+        )
+    plugin_ranking = []
+    for row in plugin_rows:
+        code = str(row.plugin_code or "-")
+        meta = plugin_meta_map.get(code)
+        plugin_ranking.append(
+            {
+                "label": meta[1] if meta else code,
+                "value": int(row.trigger_count or 0),
+                "sub_label": f"自动出站 {int(row.outbound_count or 0)}",
+                "href": f"/plugins/{meta[0]}" if meta else "",
+            }
+        )
+
+    return {
+        "bots": account_ranking,
+        "accounts": account_ranking,
+        "chatrooms": chatroom_ranking,
+        "users": user_ranking,
+        "plugins": plugin_ranking,
     }
+
+
+def _channel_status_badge(channel: Channel, presence: dict[str, object]) -> tuple[str, str]:
+    if not channel.is_enabled:
+        if channel.status == "draft":
+            return ("待接入", "warning")
+        return ("已停用", "muted")
+    if presence.get("state") == "online" or channel.status == "online":
+        return ("在线", "success")
+    if channel.status in {"degraded", "offline", "failed"} or presence.get("state") == "offline":
+        return ("异常", "danger")
+    return ("运行中", "success")
 
 
 @router.get("/dashboard", response_class=HTMLResponse)
 async def dashboard(request: Request):
+    user = require_user(request)
+    tenant_id = int(user.tenant_id)
+    can_manage_admin = has_tenant_role(user, "tenant_admin")
+    can_operate = has_tenant_role(user, "operator")
+    try:
+        require_tenant_mutation_allowed(user)
+        subscription_readonly = False
+    except TenantPolicyError:
+        subscription_readonly = True
     db = get_session()
     try:
         recent_cutoff = now_shanghai() - timedelta(hours=24)
@@ -484,6 +564,75 @@ async def dashboard(request: Request):
         }
         trend_series = build_dashboard_trend_series(db, hours=24)
         rankings = build_dashboard_rankings(db)
+        onboarding = build_onboarding_progress(
+            db,
+            tenant_id,
+            can_manage_admin=can_manage_admin,
+            can_operate=can_operate,
+            subscription_readonly=subscription_readonly,
+        )
+        ai_ready = ai_dispatch.is_ai_ready(ai_dispatch.get_ai_setting(db))
+        pending_friend_requests = int(webridge_friend_requests.pending_count(db, tenant_id) or 0)
+        pending_group_invitations = int(webridge_group_invitations.pending_invitation_count(db, tenant_id) or 0)
+
+        todo_items: list[dict[str, object]] = []
+        if subscription_readonly:
+            todo_items.append(
+                {
+                    "key": "subscription",
+                    "label": "当前订阅已到期，系统处于只读状态",
+                    "count": 1,
+                    "href": "/account/billing",
+                    "tone": "danger",
+                    "action_label": "前往续费",
+                }
+            )
+        if int(ops_snapshot["abnormal_channels"]) > 0:
+            abnormal_count = int(ops_snapshot["abnormal_channels"])
+            todo_items.append(
+                {
+                    "key": "abnormal_channels",
+                    "label": f"{abnormal_count} 个账号连接异常或离线",
+                    "count": abnormal_count,
+                    "href": "/channels",
+                    "tone": "danger",
+                    "action_label": "去排查",
+                }
+            )
+        if pending_friend_requests > 0:
+            todo_items.append(
+                {
+                    "key": "pending_friend_requests",
+                    "label": f"{pending_friend_requests} 条待审好友申请",
+                    "count": pending_friend_requests,
+                    "href": "/contacts/requests" if can_operate else "",
+                    "tone": "warning",
+                    "action_label": "去处理" if can_operate else "",
+                }
+            )
+        if pending_group_invitations > 0:
+            todo_items.append(
+                {
+                    "key": "pending_group_invitations",
+                    "label": f"{pending_group_invitations} 条待审入群邀请",
+                    "count": pending_group_invitations,
+                    "href": "/chatrooms/invitations" if can_operate else "",
+                    "tone": "warning",
+                    "action_label": "去处理" if can_operate else "",
+                }
+            )
+        if can_manage_admin and not subscription_readonly and int(ops_snapshot["enabled_channels"]) >= 1 and not ai_ready:
+            todo_items.append(
+                {
+                    "key": "ai_unconfigured",
+                    "label": "AI 助手尚未启用",
+                    "count": 1,
+                    "href": "/tenant/ai",
+                    "tone": "warning",
+                    "action_label": "60 秒接入",
+                }
+            )
+
         bot_rows = []
         for bot in db.scalars(select(Bot).where(Bot.deleted_at.is_(None)).order_by(Bot.id.desc())).all():
             bot_rows.append(
@@ -500,6 +649,55 @@ async def dashboard(request: Request):
                     or 0,
                 }
             )
+
+        account_rows: list[dict[str, object]] = []
+        for ch in db.scalars(
+            select(Channel)
+            .where(Channel.channel_type.in_(BUILTIN_CHANNEL_TYPES), Channel.deleted_at.is_(None))
+            .order_by(Channel.id.desc())
+        ).all():
+            presence = build_account_presence(ch)
+            status_label, status_tone = _channel_status_badge(ch, presence)
+            account_rows.append(
+                {
+                    "channel": ch,
+                    "identity": account_identity(ch),
+                    "channel_type_label": get_channel_type_label(ch.channel_type),
+                    "status_label": status_label,
+                    "status_tone": status_tone,
+                    "plugins": int(
+                        db.scalar(
+                            select(func.count(BotPlugin.id)).where(
+                                BotPlugin.bot_id == ch.bot_id,
+                                BotPlugin.status == "enabled",
+                            )
+                        )
+                        or 0
+                    ),
+                    "chatrooms": int(
+                        db.scalar(
+                            select(func.count(Chatroom.id)).where(
+                                Chatroom.channel_id == ch.id,
+                                Chatroom.status != "left",
+                            )
+                        )
+                        or 0
+                    ),
+                    "conversations": int(
+                        db.scalar(select(func.count(Conversation.id)).where(Conversation.channel_id == ch.id)) or 0
+                    ),
+                    "messages": int(
+                        db.scalar(
+                            select(func.count(Message.id))
+                            .join(Conversation, Message.conversation_id == Conversation.id)
+                            .where(Conversation.channel_id == ch.id)
+                        )
+                        or 0
+                    ),
+                    "href": f"/channels/{ch.id}",
+                }
+            )
+
         return render(
             request,
             "dashboard.html",
@@ -510,6 +708,14 @@ async def dashboard(request: Request):
             rankings=rankings,
             ops_snapshot=ops_snapshot,
             bot_rows=bot_rows,
+            # M2-A 驾驶舱与引导扩展键
+            tenant_id=tenant_id,
+            onboarding=onboarding,
+            todo_items=todo_items,
+            account_rows=account_rows,
+            subscription_readonly=subscription_readonly,
+            can_manage_admin=can_manage_admin,
+            can_operate=can_operate,
         )
     finally:
         db.close()

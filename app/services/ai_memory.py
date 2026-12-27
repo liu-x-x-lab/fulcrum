@@ -39,12 +39,26 @@ ADMIN_TIMEOUT_SECONDS = 15
 RECALL_MAX_ITEMS = 8
 RECALL_MAX_TOKENS = 800
 MEMORY_ITEM_CHARS = 200
-# 用户消息太短(如"哈哈""好的")不值得记。
-MIN_REMEMBER_CHARS = 6
+# 过短或无信息量的闲聊（如"哈哈""下周一再看"）不值得写入长期记忆。
+MIN_REMEMBER_CHARS = 10
+MIN_UNIQUE_CHARS = 4
 # 记忆服务连续不可用时,这么多秒内不再尝试。
 CIRCUIT_OPEN_SECONDS = 60
 # 列出记忆库时每页条数。
 PAGE_SIZE = 100
+
+_URL_PATTERN = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
+_EMOJI_BRACKET_PATTERN = re.compile(r"\[[^\]]{1,12}\]")
+_PUNCT_SPACE_PATTERN = re.compile(r"[\s\W_]+", re.UNICODE)
+_NOISE_PHRASE_PATTERN = re.compile(
+    r"^(?:"
+    r"(?:哈哈|呵呵|嘿嘿|嘻嘻|呜呜|草|牛逼|牛批|厉害|可以|好的|收到|明白|知道了|嗯嗯|哦哦|好吧|行吧|谢谢|感谢|辛苦了|加油|晚安|早安|午安|确实|同意|附议|\+1|666|233)+"
+    r"|(?:下周[一二三四五六日天]?|明天|改天|回头|等会儿?|过几天|有空|有时间)(?:再看|再说|再聊|再弄|再议|再定|再试试?)吧?"
+    r"|(?:看看|发一下|发我|拉一下|通过一下|在吗|有人吗|出来聊天|打卡|签到|冒泡)"
+    r")[!！。.?？~～,，\s]*$",
+    re.IGNORECASE,
+)
+_SPAM_TOKEN_PATTERN = re.compile(r"(?:￥[0-9A-Za-z]{6,}￥|复制.*打开(?:淘宝|京东|拼多多|抖音)|砍一刀|助力领红包)")
 
 _down_until = 0.0
 _lock = threading.Lock()
@@ -114,16 +128,17 @@ def render_labels(text: str, own_id: str, names: dict[str, str]) -> str:
 
 # 记忆库级抽取规则:库创建/更新时写入,对该库之后的每次写入都生效。
 BANK_MISSION = (
-    "这是微信群聊的长期记忆。成员用平台里的用户 ID 表示(如 wxid_xxxx、自定义微信号或企业微信 ID),它只是稳定标识,"
+    "这是微信群聊的高价值长期记忆。成员用平台里的用户 ID 表示(如 wxid_xxxx、自定义微信号或企业微信 ID),它只是稳定标识,"
     "没有任何含义,不要解释、拆分或推断它;记录事实时直接用这个 ID 原样指代那位成员。"
-    "只记录成员在发言里明确说出的稳定信息、计划、偏好、已做的决定,以及群里反复讨论的话题和结论。"
+    "严格只记录具有长期价值的稳定信息：成员明确表达的长期偏好、职业/技能/常驻地、重要计划与承诺、已达成的业务/群务决定、以及群里反复讨论的核心话题与结论。"
+    "严禁记录：一次性随口应付（如“下周一再看”“改天再弄”“等有空再说”）、日常琐碎闲聊、情绪感叹、玩笑调侃、重复复读、转发广告或链接摘要，也不要把同一件事拆成多条重复表达。"
     "昵称、外号、网名、群名、被 @ 的名字都只是称呼,可能是玩笑或带误导性,不是事实:"
     "不要因为这些名字里出现的词(地名、职业、品牌、性别、年龄等)就推断任何人的信息,也不要把它们当作人物或实体。"
-    "不要记录寒暄、玩笑、一次性的闲聊、情绪、转发的广告,也不要记录密码、证件号、银行卡等敏感信息。"
+    "严禁记录密码、证件号、手机号、银行卡等隐私敏感信息。"
 )
 BATCH_CONTEXT = (
-    "微信群聊天记录,多人对话,每行是“成员ID: 内容”。分别记录各成员自己说出的稳定信息和计划;"
-    "不要把某人说的话记到别人身上;文中出现的昵称、@ 的名字只是称呼,不是事实,不要当作人物。"
+    "微信群聊天记录,多人对话,每行是“成员ID: 内容”。只提炼真正有长期价值的稳定信息、长期偏好、重要计划与结论;"
+    "过滤掉寒暄、随口应付、琐碎玩笑和重复内容;不要把某人说的话记到别人身上;文中出现的昵称、@ 的名字只是称呼,不是事实。"
 )
 
 
@@ -219,8 +234,27 @@ def recall(bank: str, query: str, sender_id: str) -> tuple[str, ...]:
     return tuple(items)
 
 
+def is_noise_text(text: str) -> bool:
+    """识别无长期价值的噪声发言：过短、纯链接、口令广告、重复灌水或一次性寒暄。"""
+
+    cleaned = _clean(text, 10_000)
+    if not cleaned:
+        return True
+    if _SPAM_TOKEN_PATTERN.search(cleaned):
+        return True
+    stripped = _EMOJI_BRACKET_PATTERN.sub("", _URL_PATTERN.sub("", cleaned)).strip()
+    if len(stripped) < MIN_REMEMBER_CHARS:
+        return True
+    if _NOISE_PHRASE_PATTERN.match(stripped):
+        return True
+    core = _PUNCT_SPACE_PATTERN.sub("", stripped)
+    if len(core) < MIN_REMEMBER_CHARS - 2 or len(set(core)) < MIN_UNIQUE_CHARS:
+        return True
+    return False
+
+
 def should_remember(text: str) -> bool:
-    return len(_clean(text, 10_000)) >= MIN_REMEMBER_CHARS
+    return not is_noise_text(text)
 
 
 def retain(bank: str, *, label: str, sender_id: str, text: str, chat_type: str, bank_name: str = "", when: datetime | None = None) -> bool:
@@ -302,6 +336,107 @@ def list_banks(tenant_id: int) -> list[str] | None:
         if len(banks) < PAGE_SIZE:
             return names
         offset += PAGE_SIZE
+
+
+def list_bank_summaries(tenant_id: int) -> list[dict[str, Any]] | None:
+    """列出本租户的全部记忆库摘要（含名称与事实数），供记忆管理与每日去噪使用。"""
+
+    if not is_configured():
+        return None
+    prefix = bank_prefix(tenant_id)
+    items: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        try:
+            result = _request("GET", f"{API_PREFIX}?limit={PAGE_SIZE}&offset={offset}", None, timeout=ADMIN_TIMEOUT_SECONDS)
+        except (OSError, ValueError, json.JSONDecodeError):
+            return None
+        banks = (result or {}).get("banks") or []
+        for entry in banks:
+            if not isinstance(entry, dict):
+                continue
+            bid = entry.get("bank_id")
+            if isinstance(bid, str) and bid.startswith(prefix):
+                items.append(
+                    {
+                        "bank_id": bid,
+                        "name": str(entry.get("name") or bid).strip(),
+                        "fact_count": int(entry.get("fact_count") or 0),
+                        "updated_at": str(entry.get("updated_at") or ""),
+                        "last_write_at": str(entry.get("last_write_at") or ""),
+                    }
+                )
+        if len(banks) < PAGE_SIZE:
+            return items
+        offset += PAGE_SIZE
+
+
+def list_bank_memories(bank: str, *, limit: int = 200, offset: int = 0) -> dict[str, Any] | None:
+    """分页读取指定记忆库的记忆条目列表。"""
+
+    if not is_configured() or not bank:
+        return None
+    try:
+        result = _request(
+            "GET",
+            f"{API_PREFIX}/{quote(bank, safe='')}/memories/list?limit={max(1, min(int(limit), 500))}&offset={max(0, int(offset))}",
+            None,
+            timeout=ADMIN_TIMEOUT_SECONDS,
+        )
+    except (OSError, ValueError, json.JSONDecodeError):
+        return None
+    return result if isinstance(result, dict) else None
+
+
+def get_bank_stats(bank: str) -> dict[str, Any] | None:
+    """读取记忆库统计（各类型节点数、边数、最近巩固时间）。"""
+
+    if not is_configured() or not bank:
+        return None
+    try:
+        result = _request("GET", f"{API_PREFIX}/{quote(bank, safe='')}/stats", None, timeout=ADMIN_TIMEOUT_SECONDS)
+    except (OSError, ValueError, json.JSONDecodeError):
+        return None
+    return result if isinstance(result, dict) else None
+
+
+def delete_memory_unit_status(bank: str, unit_id: str) -> str:
+    """删除单条记忆节点并区分结果：deleted / not_found / error。"""
+
+    if not is_configured() or not bank or not unit_id:
+        return "error"
+    try:
+        _request("DELETE", f"{API_PREFIX}/{quote(bank, safe='')}/memories/{quote(unit_id, safe='')}", None, timeout=ADMIN_TIMEOUT_SECONDS)
+        return "deleted"
+    except ValueError as exc:
+        if "404" in str(exc):
+            return "not_found"
+        logger.warning("memory unit delete failed", extra={"bank": bank, "unit_id": unit_id, "error": str(exc)[:120]})
+        return "error"
+    except (OSError, json.JSONDecodeError) as exc:
+        logger.warning("memory unit delete failed", extra={"bank": bank, "unit_id": unit_id, "error": str(exc)[:120]})
+        return "error"
+
+
+def delete_memory_unit(bank: str, unit_id: str) -> bool:
+    """删除单条低价值或错误记忆节点。"""
+
+    return delete_memory_unit_status(bank, unit_id) == "deleted"
+
+
+def retain_curated(bank: str, *, items: list[dict[str, Any]], bank_name: str = "") -> bool:
+    """将每日萃取晋升的高价值精华记忆写入记忆库，带 dream:curated 标签。"""
+
+    if not is_configured() or _circuit_open() or not items:
+        return False
+    ensure_bank(bank, bank_name)
+    body = {"items": items, "async": True}
+    try:
+        _request("POST", f"{API_PREFIX}/{quote(bank, safe='')}/memories", body, timeout=ADMIN_TIMEOUT_SECONDS)
+        return True
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        logger.warning("curated memory retain failed", extra={"bank": bank, "error": str(exc)[:120]})
+        return False
 
 
 def clear_tenant_memories(tenant_id: int) -> int | None:

@@ -7,7 +7,7 @@ from dataclasses import replace
 from io import BytesIO
 from threading import Lock
 from time import monotonic
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
@@ -23,6 +23,7 @@ from app.services.security import decrypt_secret
 from app.services.tenant_admin import TenantPolicyError, require_tenant_mutation_allowed
 from app.web.auth_common import require_tenant_csrf
 from app.web.shared.access import enforce_role, get_session, require_user
+from app.web.shared.ai_workbench import build_ai_workbench_context
 from app.web.shared.presentation import render
 
 router = APIRouter(prefix="/tenant/ai-providers", tags=["tenant-ai-providers"])
@@ -35,10 +36,39 @@ def _json(request: Request) -> bool:
     return request.headers.get("accept") == "application/json"
 
 
-def _reply(request, message, *, provider_id=None, error=False, **payload):
+def _redirect_workbench(message: str = "", *, error: bool = False, tone: str = ""):
+    params: dict[str, str] = {"tab": "providers"}
+    if message:
+        params["notice"] = message
+        params["tone"] = tone or ("danger" if error else "success")
+    elif tone:
+        params["tone"] = tone
+    return RedirectResponse(f"/tenant/ai?{urlencode(params, quote_via=quote)}", status_code=303)
+
+
+def _render_workbench_error(request: Request, db, *, principal, provider_form: dict, notice: str):
+    context = build_ai_workbench_context(
+        db,
+        principal=principal,
+        active_tab="providers",
+        provider_form=provider_form,
+    )
+    return render(
+        request,
+        "tenant_ai.html",
+        page_title="AI 助手",
+        notice=notice,
+        notice_tone="danger",
+        **context,
+    )
+
+
+def _reply(request, message, *, provider_id=None, error=False, source: str = "", tone: str = "", **payload):
     if _json(request):
         return JSONResponse({"ok": not error, "message": message, "provider_id": provider_id, **payload},
                             status_code=400 if error else 200)
+    if source == "workbench":
+        return _redirect_workbench(message, error=error, tone=tone)
     return _redirect(message, provider_id=provider_id, error=error)
 
 
@@ -195,8 +225,17 @@ def save_provider_action(request: Request, provider_id: str = Form(""), name: st
                          clear_key: str = Form(""), csrf_token: str = Form(""), revision: int | None = Form(None),
                          protocol: str = Form(""), auth_mode: str = Form("protocol"), proxy_mode: str = Form("app"),
                          proxy_url: str = Form(""), headers: str = Form(""), clear_headers: str = Form(""),
-                         template: str = Form(""), region: str = Form(""), inline: str = Form(""), header_delta: str = Form("")):
+                         template: str = Form(""), region: str = Form(""), inline: str = Form(""),
+                         header_delta: str = Form(""), source: str = Form(""), auto_refresh: str = Form("")):
     principal = enforce_role(request, "tenant_admin")
+    from_workbench = source == "workbench"
+    should_refresh = False
+    refresh_config = None
+    saved_revision = 0
+    try:
+        parsed_id = int(provider_id) if provider_id.strip() else None
+    except ValueError:
+        parsed_id = None
     with get_session() as db:
         require_tenant_csrf(db, request, csrf_token)
         require_tenant_mutation_allowed(principal)
@@ -226,17 +265,57 @@ def save_provider_action(request: Request, provider_id: str = Form(""), name: st
                     "header_delta": header_delta} if protocol else None,
                 template_id=template, allow_unconfigured=bool(preset or inline))
             saved_id = provider.id
+            saved_revision = int(provider.revision)
             connection = _connection_data(provider)
+            if from_workbench and auto_refresh == "on" and provider.enabled and ai_providers.ready(provider, principal.tenant_id):
+                refresh_config = ai_providers.snapshot(provider, principal.tenant_id, "models-catalog", catalog=True)
+                should_refresh = refresh_config is not None
             db.commit()
         except (ValueError, IntegrityError) as exc:
             db.rollback()
             message = str(exc) if isinstance(exc, ValueError) else "供应商名称已存在，请刷新后重试"
             if _json(request):
                 return _reply(request, message, error=True)
+            if from_workbench:
+                key_configured = False
+                in_use = False
+                if parsed_id is not None:
+                    try:
+                        existing = ai_providers.get_provider(db, parsed_id)
+                        if existing.tenant_id == principal.tenant_id:
+                            key_configured = bool(existing.api_key_encrypted)
+                            ref = ai_providers.provider_references(db).get(existing.id)
+                            in_use = bool(ref and ref.get("in_use"))
+                    except ValueError:
+                        pass
+                matched_preset = ai_providers.match_preset(api_base)
+                provider_form = {
+                    "id": provider_id,
+                    "name": name,
+                    "api_base": api_base,
+                    "enabled": enabled == "on",
+                    "manual_models": manual_models or "",
+                    "key_configured": key_configured,
+                    "auto_refresh": auto_refresh == "on",
+                    "preset_key": matched_preset.key if matched_preset else "",
+                    "in_use": in_use,
+                }
+                return _render_workbench_error(request, db, principal=principal, provider_form=provider_form, notice=message)
             return _page(request, db, form={"id": provider_id, "revision": revision,
                 "name": name, "api_base": api_base, "enabled": enabled == "on", "clear_key": clear_key == "on",
                 "protocol": protocol, "auth_mode": auth_mode, "proxy_mode": proxy_mode, "proxy_url": proxy_url,
                 "template": template}, notice=message, error=True)
+    if from_workbench and not _json(request):
+        if should_refresh and refresh_config is not None:
+            try:
+                models = ai_providers.fetch_models(refresh_config)
+                with get_session() as db:
+                    ai_providers.save_models(db, saved_id, saved_revision, models)
+                    db.commit()
+            except ValueError as exc:
+                return _redirect_workbench(f"模型服务已保存，但自动读取模型列表失败：{exc}", tone="warning")
+            return _redirect_workbench(f"模型服务已保存，并已同步 {len(models)} 个模型", tone="success")
+        return _redirect_workbench("模型服务已保存", tone="success")
     return _reply(request, "AI 供应商已保存", provider_id=saved_id, connection=connection, name=name)
 
 
@@ -481,7 +560,7 @@ def adopt_protocol(provider_id: int, request: Request, revision: int | None = Fo
 
 
 @router.post("/{provider_id}/refresh")
-def refresh_provider_models(provider_id: int, request: Request, csrf_token: str = Form("")):
+def refresh_provider_models(provider_id: int, request: Request, csrf_token: str = Form(""), source: str = Form("")):
     principal = enforce_role(request, "tenant_admin")
     lock_key = (principal.tenant_id, provider_id)
     acquired = False
@@ -496,7 +575,7 @@ def refresh_provider_models(provider_id: int, request: Request, csrf_token: str 
             revision = provider.revision
         with _REFRESH_LOCK:
             if lock_key in _REFRESHING:
-                return _reply(request, "正在拉取模型列表", provider_id=provider_id, pending=True)
+                return _reply(request, "正在拉取模型列表", provider_id=provider_id, source=source, pending=True)
             _REFRESHING.add(lock_key)
             acquired = True
         try:
@@ -505,23 +584,24 @@ def refresh_provider_models(provider_id: int, request: Request, csrf_token: str 
             with get_session() as db:
                 ai_providers.save_catalog_error(db, ai_providers.get_provider(db, provider_id), revision, str(exc))
                 db.commit()
-            return _reply(request, str(exc), provider_id=provider_id, error=True, updated=True)
+            return _reply(request, str(exc), provider_id=provider_id, error=True, source=source, updated=True)
         # 请求在数据库会话关闭后执行，回来必须确认地址和密钥未被另一个管理员改变。
         with get_session() as db:
             ai_providers.save_models(db, provider_id, revision, models)
             db.commit()
     except ValueError as exc:
-        return _reply(request, str(exc), provider_id=provider_id, error=True)
+        return _reply(request, str(exc), provider_id=provider_id, error=True, source=source)
     finally:
         if acquired:
             with _REFRESH_LOCK:
                 _REFRESHING.discard(lock_key)
-    return _reply(request, f"已同步 {len(models)} 个接口模型", provider_id=provider_id, updated=True)
+    message = f"已读取 {len(models)} 个模型；目录可见不代表支持识图或绘图" if source == "workbench" else f"已同步 {len(models)} 个接口模型"
+    return _reply(request, message, provider_id=provider_id, source=source, updated=True)
 
 
 @router.post("/{provider_id}/delete")
 def delete_provider_action(provider_id: int, request: Request, csrf_token: str = Form(""), unbind: str = Form(""),
-                           revision: int | None = Form(None)):
+                           revision: int | None = Form(None), source: str = Form("")):
     principal = enforce_role(request, "tenant_admin")
     with get_session() as db:
         require_tenant_csrf(db, request, csrf_token)
@@ -534,5 +614,5 @@ def delete_provider_action(provider_id: int, request: Request, csrf_token: str =
         except (ValueError, IntegrityError) as exc:
             db.rollback()
             message = str(exc) if isinstance(exc, ValueError) else "供应商的绑定发生了变化，请刷新后重试"
-            return _reply(request, message, provider_id=provider_id, error=True)
-    return _reply(request, "AI 供应商已删除")
+            return _reply(request, message, provider_id=provider_id, error=True, source=source)
+    return _reply(request, "模型服务已删除" if source == "workbench" else "AI 供应商已删除", source=source)

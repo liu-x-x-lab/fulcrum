@@ -149,12 +149,14 @@ def test_outbound_worker_rechecks_scope_before_dispatch(pages, monkeypatch):
 
 
 def test_detail_exposes_confirmation_and_explicit_first_binding_choice(pages):
-    client, _ids, plugin_id, binding_id = pages
+    client, ids, plugin_id, binding_id = pages
+    with ids["factory"]() as db:
+        db.add(Bot(tenant_id=ids["alpha"], name="待绑定账号", is_enabled=True, status="running"))
+        db.commit()
     _login(client, "admin")
     html = client.get(f"/plugins/{plugin_id}").text
-    assert f'action="/plugins/{binding_id}/unbind"' in html and 'data-confirm-title="解绑机器人？"' in html
-    assert 'name="group_default_enabled" required' in html and "首次绑定后，是否对所有群开放" in html
-    assert 'data-plugin-binding' not in client.get("/plugins").text  # 插件页不再带按机器人的开关,首次绑定只能在详情页选择
+    assert f'action="/plugins/{binding_id}/unbind"' in html and 'data-confirm-title="解绑账号？"' in html
+    assert 'name="group_default_enabled"' in html and "群开放范围" in html and "仅在指定群开启" in html
 
 
 @pytest.mark.parametrize("plugin_code", ["ai_dispatch", "group_feature:welcome"])

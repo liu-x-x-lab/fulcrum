@@ -12,11 +12,11 @@ import re
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.time import format_conversation_time, now_shanghai
-from app.models.entities import Channel, Chatroom, Conversation, Message, MessageAttachment
+from app.models.entities import Bot, Channel, Chatroom, Conversation, Message, MessageAttachment
 from app.services import message_actions, message_media, message_mentions, message_view
 from app.services.channel_adapters import dispatch_outbound_message
 from app.services.conversation_kinds import (
@@ -37,6 +37,7 @@ from app.services.outbound_files import (
 )
 from app.web.messages import inbox
 from app.services.saas_auth import has_tenant_role
+from app.services.tenant_admin import TenantPolicyError, require_tenant_mutation_allowed
 from app.services.wechat_webridge import group_invitations as webridge_group_invitations
 from app.web.auth_common import require_tenant_csrf
 from app.services.wechat_ipad.files import delivery_name
@@ -57,6 +58,37 @@ SLOW_MESSAGE_PAGE_SECONDS = 1.0
 MANUAL_MESSAGE_MAX_CHARS = 2000
 
 
+def _can_send_messages(principal) -> tuple[bool, str]:
+    """统一判断发送/撤回权限与订阅只读态，供整页与异步线程接口复用。"""
+
+    if principal is None or not has_tenant_role(principal, "operator"):
+        return False, "当前账号为只读权限，仅可查看历史消息"
+    try:
+        require_tenant_mutation_allowed(principal)
+    except TenantPolicyError:
+        return False, "当前订阅已到期，暂不可发送消息"
+    return True, ""
+
+
+def _get_owned_active_conversation(db: Session, conversation_id: int) -> tuple[Conversation, Channel | None]:
+    """读取当前租户且所属 Bot/Channel 未软删的会话，不存在或越权统一返回 404。"""
+
+    conversation = db.scalar(
+        select(Conversation).where(
+            Conversation.id == int(conversation_id),
+            Conversation.bot_id.in_(select(Bot.id).where(Bot.deleted_at.is_(None))),
+            or_(
+                Conversation.channel_id.is_(None),
+                Conversation.channel_id.in_(select(Channel.id).where(Channel.deleted_at.is_(None))),
+            ),
+        )
+    )
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    channel = get_channel(db, int(conversation.channel_id or 0)) if conversation.channel_id else None
+    return conversation, channel
+
+
 @router.post("/messages/send")
 async def send_manual_message_action(
     request: Request, conversation_id: int = Form(...), content: str = Form(""), csrf_token: str = Form(""),
@@ -69,10 +101,14 @@ async def send_manual_message_action(
     无论发送成败,经渠道适配器出站都会留下一条消息记录(失败的标记为 failed),前端据此把它拉进对话里。
     """
 
-    enforce_role(request, "ops")
+    principal = enforce_role(request, "ops")
     db = get_session()
     try:
         require_tenant_csrf(db, request, csrf_token)
+        try:
+            require_tenant_mutation_allowed(principal)
+        except TenantPolicyError:
+            return JSONResponse({"ok": False, "notice": "当前订阅已到期，暂不可发送消息"}, status_code=403)
         conversation = db.get(Conversation, conversation_id)
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation not found")
@@ -431,10 +467,14 @@ async def message_mention_members(request: Request, conversation_id: int, q: str
 
 @router.post("/messages/revoke")
 async def revoke_manual_message(request: Request, conversation_id: int = Form(...), message_id: int = Form(...), csrf_token: str = Form("")):
-    enforce_role(request, "ops")
+    principal = enforce_role(request, "ops")
     db = get_session()
     try:
         require_tenant_csrf(db, request, csrf_token)
+        try:
+            require_tenant_mutation_allowed(principal)
+        except TenantPolicyError:
+            return JSONResponse({"ok": False, "notice": "当前订阅已到期，暂不可撤回消息"}, status_code=403)
         conversation = db.get(Conversation, conversation_id)
         message = db.get(Message, message_id)
         if conversation is None or message is None or message.conversation_id != conversation.id:
@@ -502,6 +542,72 @@ def _message_kind_tabs(*, bot_id: int, channel_id: int, current: str) -> list[di
     return tabs
 
 
+@router.get("/messages/thread")
+async def message_thread(request: Request, conversation_id: int):
+    """局部异步切换会话接口：返回消息 HTML 与发送权限/能力元数据，严禁缓存；总数保留按需 /messages/count。"""
+
+    user = enforce_role(request, "readonly")
+    can_send, readonly_reason = _can_send_messages(user)
+    db = get_session()
+    try:
+        conversation, channel = _get_owned_active_conversation(db, conversation_id)
+        identity = IdentityDirectory(db).for_conversations([conversation])[int(conversation.id)]
+        display_name = identity["name"] or conversation.title or conversation.external_id or f"会话 #{conversation.id}"
+        is_official = (
+            db.scalar(
+                apply_kind_filter(select(Conversation.id).where(Conversation.id == conversation.id), "official")
+            )
+            is not None
+        )
+        kind = "official" if is_official else conversation_kind(conversation.chat_type, conversation.external_id)
+        chatroom_href = ""
+        if conversation.chat_type == "group" and channel is not None:
+            room_id = db.scalar(
+                select(Chatroom.id).where(
+                    Chatroom.channel_id == channel.id,
+                    Chatroom.external_id == conversation.external_id,
+                )
+            )
+            if room_id is not None:
+                chatroom_href = f"/channels/{channel.id}/chatrooms/{int(room_id)}"
+        page = load_conversation_messages(db, conversation.id, can_edit=can_send)
+        macro = templates.env.get_template("_message_rows.html").module.message_rows
+        html = (
+            str(
+                macro(
+                    page["messages"],
+                    page["identities"],
+                    page["views"],
+                    can_send,
+                    conversation.chat_type == "group",
+                )
+            )
+            if page["messages"]
+            else ""
+        )
+        return JSONResponse(
+            {
+                "ok": True,
+                "conversation_id": int(conversation.id),
+                "display_name": display_name,
+                "kind": kind,
+                "kind_label": KIND_LABELS.get(kind, kind),
+                "chat_type": str(conversation.chat_type or ""),
+                "channel_type": str(channel.channel_type if channel is not None else (conversation.channel_type or "")),
+                "chatroom_href": chatroom_href,
+                "has_more": bool(page["has_more"]),
+                "can_send": can_send,
+                "readonly_reason": readonly_reason,
+                "tenant_id": int(user.tenant_id),
+                "capabilities": message_actions.capabilities(channel, conversation),
+                "html": html,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+    finally:
+        db.close()
+
+
 @router.get("/messages/conversations")
 async def message_conversations(request: Request, bot_id: int = 0, channel_id: int = 0, chat_type: str = ""):
     enforce_role(request, "readonly")
@@ -519,6 +625,8 @@ async def message_conversations(request: Request, bot_id: int = 0, channel_id: i
                 "time": row["time"], "time_title": row["time_title"],
                 "avatar_url": row["identity"].get("avatar_url") or "", "initial": row["initial"],
                 "kind": row["kind"],
+                "latest_message_id": int(latest.id) if latest else 0,
+                "chat_type": str(row["conversation"].chat_type or ""),
             })
         return JSONResponse({"ok": True, "conversations": items})
     finally:
@@ -549,7 +657,8 @@ async def messages_page(
     chat_type: str = "",
     conversation_id: int = 0,
 ):
-    enforce_role(request, "readonly")
+    user = enforce_role(request, "readonly")
+    can_send, readonly_reason = _can_send_messages(user)
     db = get_session()
     stages = [("summaries_ms", perf_counter())]
     try:
@@ -560,9 +669,7 @@ async def messages_page(
         # 只有选中了会话才读消息;没有分页,更早的消息由页面向上滚动时通过 /messages/history 继续加载。
         if conversation_id:
             stages.append(("recent_messages_ms", perf_counter()))
-            current_user = getattr(request.state, "current_user", None)
-            can_edit = bool(current_user and has_tenant_role(current_user, "operator"))
-            page = load_conversation_messages(db, conversation_id, can_edit=can_edit)
+            page = load_conversation_messages(db, conversation_id, can_edit=can_send)
         else:
             page = {"messages": [], "has_more": False, "identities": {}, "attachments": {}, "views": {}}
         # 选中群会话时,找到对应的群记录,线程头据此提供“群设置”入口。
@@ -599,6 +706,9 @@ async def messages_page(
             kind_labels=KIND_LABELS,
             kind_tabs=_message_kind_tabs(bot_id=bot_id, channel_id=channel_id, current=normalize_kind(chat_type)),
             selected_kind=selected_summary["kind"] if selected_summary else "",
+            can_send=can_send,
+            readonly_reason=readonly_reason,
+            tenant_id=int(user.tenant_id),
         )
     finally:
         stages.append(("session_close_ms", perf_counter()))
