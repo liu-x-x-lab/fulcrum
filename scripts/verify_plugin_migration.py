@@ -30,6 +30,7 @@ TARGET_PLUGIN_CODES = {
     "ai_auto_response",
     "annual_report",
     "chat_personality_book",
+    "codex_reset",
     "codex_quota_allocator",
     "daily_news",
     "daily_ranking",

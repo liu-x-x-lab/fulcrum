@@ -44,6 +44,8 @@ EXISTING_PLUGIN_CODES = {
 # 强迫 15 个插件一次性全部存在。最终完整性由交付阶段的迁移验证脚本负责。
 NEW_PLUGIN_CODES = {
     "annual_report",
+    "chat_personality_book",
+    "codex_reset",
     "image_source_search",
     "moviepilot",
     "codex_quota_allocator",
