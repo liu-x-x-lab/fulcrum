@@ -743,3 +743,172 @@ def test_async_worker_source_has_no_plugin_specific_pollers() -> None:
     assert "WEATHER_PUSH_JOB" not in source
     assert "_process_weather_push_job" not in source
     assert "process_plugin_scheduled_action_job" in source
+
+
+def test_declared_schedule_merges_plugin_runtime_defaults_when_config_is_empty(
+    scheduler_fixture,
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """声明式定时插件启用后未保存配置（config_json 为空）时，应继承清单默认开关与间隔。"""
+
+    from app.core.settings import settings
+    from app.services import plugin_directory
+
+    plugin_dir = tmp_path / "auto_push_demo"
+    plugin_dir.mkdir()
+    (plugin_dir / "config.toml").write_text(
+        """
+[plugin]
+code = "auto_push_demo"
+display_name = "自动推送示例"
+plugin_type = "command"
+version = "1.0.0"
+
+[capability]
+channel_types = ["simulator"]
+chat_types = ["group"]
+message_types = ["text"]
+
+[runtime]
+auto_push_enabled = true
+poll_interval_seconds = 1800
+
+[[schedule]]
+action = "demo_poll"
+kind = "interval"
+interval_key = "poll_interval_seconds"
+default_interval = 1800
+min_interval = 300
+max_interval = 7200
+enabled_key = "auto_push_enabled"
+priority = 70
+high_side_effect = true
+""".strip(),
+        encoding="utf-8",
+    )
+    (plugin_dir / "plugin.py").write_text(
+        "def execute_action(request):\n    return None\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(settings, "plugins_dir", str(tmp_path))
+    plugin_directory._SCAN_CACHE.clear()
+    try:
+        factory, identity = scheduler_fixture
+        with tenant_scope(identity["alpha_tenant_id"]), tenant_session(factory) as db:
+            plugin = Plugin(
+                code="auto_push_demo",
+                display_name="自动推送示例",
+                plugin_type="command",
+                version="1.0.0",
+                default_enabled=False,
+            )
+            db.add(plugin)
+            db.flush()
+            binding = BotPlugin(
+                tenant_id=identity["alpha_tenant_id"],
+                bot_id=identity["alpha_bot_id"],
+                plugin_id=plugin.id,
+                status="enabled",
+                config_json=None,
+            )
+            db.add(binding)
+            db.commit()
+
+            current = now_shanghai().replace(
+                year=2026, month=12, day=30, hour=10, minute=30, second=15, microsecond=0
+            )
+            # config_json=None 时应继承 runtime.auto_push_enabled=True 并入队
+            jobs = schedule_due_plugin_actions(db, now=current)
+            db.commit()
+            demo_jobs = [job for job in jobs if job.related_type == "plugin_action:demo_poll"]
+            assert len(demo_jobs) == 1
+            assert demo_jobs[0].available_at == current.replace(minute=30, second=0, microsecond=0)
+
+            # 显式关闭后，用户配置必须覆盖清单默认值，不再入队
+            binding.config_json = json.dumps({"auto_push_enabled": False})
+            db.commit()
+            disabled_jobs = schedule_due_plugin_actions(db, now=current + timedelta(minutes=30))
+            db.commit()
+            assert not any(job.related_type == "plugin_action:demo_poll" for job in disabled_jobs)
+    finally:
+        plugin_directory._SCAN_CACHE.clear()
+
+
+def test_declared_schedule_keeps_false_default_disabled(
+    scheduler_fixture,
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """清单默认开关为 false 且未保存配置时，调度器不应误入队。"""
+
+    from app.core.settings import settings
+    from app.services import plugin_directory
+
+    plugin_dir = tmp_path / "opt_in_demo"
+    plugin_dir.mkdir()
+    (plugin_dir / "config.toml").write_text(
+        """
+[plugin]
+code = "opt_in_demo"
+display_name = "默认关闭示例"
+plugin_type = "command"
+version = "1.0.0"
+
+[capability]
+channel_types = ["simulator"]
+chat_types = ["group"]
+message_types = ["text"]
+
+[runtime]
+auto_push_enabled = false
+poll_interval_seconds = 600
+
+[[schedule]]
+action = "opt_in_poll"
+kind = "interval"
+interval_key = "poll_interval_seconds"
+default_interval = 600
+min_interval = 300
+max_interval = 7200
+enabled_key = "auto_push_enabled"
+""".strip(),
+        encoding="utf-8",
+    )
+    (plugin_dir / "plugin.py").write_text(
+        "def execute_action(request):\n    return None\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(settings, "plugins_dir", str(tmp_path))
+    plugin_directory._SCAN_CACHE.clear()
+    try:
+        factory, identity = scheduler_fixture
+        with tenant_scope(identity["alpha_tenant_id"]), tenant_session(factory) as db:
+            plugin = Plugin(
+                code="opt_in_demo",
+                display_name="默认关闭示例",
+                plugin_type="command",
+                version="1.0.0",
+                default_enabled=False,
+            )
+            db.add(plugin)
+            db.flush()
+            binding = BotPlugin(
+                tenant_id=identity["alpha_tenant_id"],
+                bot_id=identity["alpha_bot_id"],
+                plugin_id=plugin.id,
+                status="enabled",
+                config_json=None,
+            )
+            db.add(binding)
+            db.commit()
+
+            current = now_shanghai().replace(
+                year=2026, month=12, day=30, hour=10, minute=30, second=0, microsecond=0
+            )
+            jobs = schedule_due_plugin_actions(db, now=current)
+            assert not any(job.related_type == "plugin_action:opt_in_poll" for job in jobs)
+    finally:
+        plugin_directory._SCAN_CACHE.clear()

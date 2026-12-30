@@ -135,9 +135,13 @@ def enqueue_plugin_scheduled_action(
 def schedule_due_plugin_actions(db: Session, *, now: datetime | None = None) -> list[TaskJob]:
     """扫描当前租户已启用绑定，并为已到期计划创建统一任务。"""
 
+    from app.services.plugin_directory import get_plugin_default_config
+    from app.services.plugin_schemas import deep_merge_config
+
     current = ensure_shanghai_datetime(now)
     # 参与调度的插件 = 清单里声明了 [[schedule]] 的目录插件 + 仍由下面分支硬编码的几个老插件。
-    scheduled_codes = LEGACY_SCHEDULED_PLUGIN_CODES | _declared_schedule_codes()
+    declared_codes = _declared_schedule_codes()
+    scheduled_codes = LEGACY_SCHEDULED_PLUGIN_CODES | declared_codes
     bindings = db.scalars(
         select(BotPlugin)
         .join(Plugin, Plugin.id == BotPlugin.plugin_id)
@@ -151,6 +155,12 @@ def schedule_due_plugin_actions(db: Session, *, now: datetime | None = None) -> 
             continue
         config = _parse_json_object(binding.config_json)
         plugin_code = str(binding.plugin.code if binding.plugin else "").strip()
+        if plugin_code in declared_codes:
+            # 与执行期 executors.py 保持一致：入队前先合并清单默认配置，避免插件启用后
+            # 尚未手工保存配置（config_json 为空）时 enabled_key/interval_key 等默认值被跳过。
+            default_config = get_plugin_default_config(plugin_code)
+            if default_config:
+                config = deep_merge_config(default_config, config)
         # 平台停用或对该租户不可见的插件不再产生定时任务(绑定与配置保留)
         tenant_id = int(binding.tenant_id)
         if tenant_id not in blocked_by_tenant:
