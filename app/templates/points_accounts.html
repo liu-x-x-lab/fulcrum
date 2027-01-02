@@ -1,9 +1,9 @@
 {% extends 'base.html' %}
 {# 积分管理:先在列表里选到某个人,再对他调整积分。选了群则列出该群全部成员。 #}
+{% block page_meta %}<span class="page-meta"><strong>{{ directory.summary.accounts }}</strong> 个账户<span class="meta-sep">·</span>合计 <strong>{{ directory.summary.points }}</strong> 积分</span>{% endblock %}
 {% block hero_actions %}
 <div class="chip-row">
-  <span class="page-meta"><strong>{{ directory.summary.accounts }}</strong> 个账户<span class="meta-sep">·</span>合计 <strong>{{ directory.summary.points }}</strong> 积分</span>
-  <a class="btn btn-small btn-secondary" href="/points/ledger?return_to={{ current_list_url|urlencode }}{% if directory.group_id %}&group_id={{ directory.group_id|urlencode }}{% endif %}"><span class="i i-wallet" aria-hidden="true"></span><span>账单</span></a>
+  <a class="btn btn-secondary" href="/points/ledger?return_to={{ current_list_url|urlencode }}{% if directory.group_id %}&group_id={{ directory.group_id|urlencode }}{% endif %}"><span class="i i-wallet" aria-hidden="true"></span><span>账单</span></a>
 </div>
 {% endblock %}
 {% block content %}
@@ -17,8 +17,8 @@
     </label>
     <label class="compact-filter-field compact-filter-field-query"><span>搜索成员</span><input type="search" name="q" value="{{ directory.keyword }}" placeholder="昵称、群昵称或微信号" /></label>
     <div class="compact-filter-actions">
-      <button class="btn btn-icon" type="submit" title="搜索" aria-label="搜索"><span class="i i-search" aria-hidden="true"></span></button>
-      {% if directory.keyword %}<a class="btn btn-secondary btn-icon" href="/points?group_id={{ directory.group_id|urlencode }}" title="清除" aria-label="清除"><span class="i i-x" aria-hidden="true"></span></a>{% endif %}
+      <button class="btn btn-secondary btn-icon" type="submit" title="搜索" aria-label="搜索"><span class="i i-search" aria-hidden="true"></span></button>
+      {% if directory.keyword %}<a class="btn btn-ghost btn-icon" href="/points?group_id={{ directory.group_id|urlencode }}" title="清除" aria-label="清除"><span class="i i-x" aria-hidden="true"></span></a>{% endif %}
     </div>
   </form>
 
@@ -62,7 +62,7 @@
         {% endif %}
         <div class="compact-card-actions">
           {% if pts_can_edit %}
-          <button class="btn btn-small btn-icon" type="button" data-points-adjust
+          <button class="btn btn-ghost btn-xs btn-icon is-subtle-fill" type="button" data-points-adjust
             data-user-id="{{ item.user_id }}" data-group-id="{{ item.group_id }}"
             data-name="{{ item.identity.name }}" data-wxid="{{ item.identity.external_id if item.identity.show_id else '' }}"
             data-secondary="{{ item.secondary_label }}" data-handle="{{ item.account_handle }}"
@@ -70,7 +70,7 @@
             data-group-name="{{ item.group.name }}" data-points="{{ item.points }}"
             title="调整积分" aria-label="调整 {{ item.identity.name }} 的积分"><span class="i i-edit" aria-hidden="true"></span></button>
           {% endif %}
-          <a class="btn btn-small btn-secondary btn-icon" href="/points/ledger?group_id={{ item.group_id|urlencode }}&q={{ item.user_id|urlencode }}&return_to={{ current_list_url|urlencode }}" title="查看账单" aria-label="查看 {{ item.identity.name }} 的账单"><span class="i i-wallet" aria-hidden="true"></span></a>
+          <a class="btn btn-ghost btn-xs btn-icon" href="/points/ledger?group_id={{ item.group_id|urlencode }}&q={{ item.user_id|urlencode }}&return_to={{ current_list_url|urlencode }}" title="查看账单" aria-label="查看 {{ item.identity.name }} 的账单"><span class="i i-wallet" aria-hidden="true"></span></a>
         </div>
       </div>
     </article>

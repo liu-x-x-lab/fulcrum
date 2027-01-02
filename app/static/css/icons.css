@@ -28,6 +28,10 @@
   --btn-icon-size: 32px;
   font-size: 15px;
 }
+.btn.btn-icon.btn-xs {
+  --btn-icon-size: var(--ctl-h-xs, 26px);
+  font-size: 13.5px;
+}
 .btn-icon .i { margin: 0; }
 /* 忙碌中的图标按钮:图标转圈(只有图标的按钮不换成"处理中…"文字) */
 @keyframes i-spin { to { transform: rotate(360deg); } }
@@ -121,12 +125,35 @@
 
 /* icons.css 晚于 style.css 加载，触控圆形钮尺寸覆写放在此处避免被桌面默认 40px/32px 覆盖。 */
 @media (pointer: coarse), (max-width: 820px) {
-  .btn.btn-icon,
-  .compact-filter-actions .btn.btn-icon {
+  .btn.btn-icon:not(.btn-xs) {
     --btn-icon-size: 44px;
+  }
+
+  .compact-filter-actions .btn.btn-icon,
+  .plugin-filter > .btn.btn-icon {
+    --btn-icon-size: 34px;
+  }
+
+  .compact-filter-actions .btn.btn-icon::before,
+  .plugin-filter > .btn.btn-icon::before {
+    content: "";
+    position: absolute;
+    inset: -5px;
+    border-radius: 50%;
   }
 
   .btn.btn-icon.btn-small {
     --btn-icon-size: 36px;
+  }
+
+  .btn.btn-icon.btn-xs {
+    --btn-icon-size: 28px;
+  }
+
+  .btn.btn-icon.btn-xs::before {
+    content: "";
+    position: absolute;
+    inset: -8px;
+    border-radius: 50%;
   }
 }

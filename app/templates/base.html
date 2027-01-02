@@ -17,8 +17,8 @@
   <meta name="csrf-token" content="{{ csrf_token|default('', true) }}" />
   <title>{{ page_title }} - Fulcrum</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/static/css/style.css?v=20261227k" />
-  <link rel="stylesheet" href="/static/css/icons.css?v=20261227k" />
+  <link rel="stylesheet" href="/static/css/style.css?v=20270102a" />
+  <link rel="stylesheet" href="/static/css/icons.css?v=20270102a" />
   <link rel="stylesheet" href="/static/css/directory-sync.css?v=20261225c" />
 </head>
 {# 首次安装页保留设置壳；企业与平台登录统一由 auth_base 提供视觉结构。 #}
@@ -119,7 +119,10 @@
         <div class="page-header-lead">
           {% block back %}{% endblock %}
           <div class="page-header-copy">
-            <h1{% if page_title_class %} class="{{ page_title_class }}"{% endif %}>{{ page_title }}</h1>
+            <div class="page-header-title-row">
+              <h1{% if page_title_class %} class="{{ page_title_class }}"{% endif %}>{{ page_title }}</h1>
+              {% block page_meta %}{% endblock %}
+            </div>
             <div class="page-intro">{% block page_intro %}{% endblock %}</div>
           </div>
         </div>

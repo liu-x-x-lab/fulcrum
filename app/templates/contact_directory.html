@@ -4,9 +4,9 @@
 {% from '_friend_remark.html' import friend_remark %}
 {% set dir_can_edit = (can_edit|default(true)) and not (subscription_readonly|default(false)) %}
 {# 好友:所有账号的好友合在一起,一行一个好友,可直接去聊天记录。 #}
+{% block page_meta %}<span class="page-meta">共 <strong>{{ directory.paging.total }}</strong> 位好友</span>{% endblock %}
 {% block hero_actions %}
 <div class="chip-row">
-  <span class="page-meta">共 <strong>{{ directory.paging.total }}</strong> 位好友</span>
   {% include '_directory_sync.html' %}
   {% for c in channels if c.channel_type in ('wechat_ipad', 'wechat_webridge') and (not directory.channel_id or directory.channel_id == c.id) %}
   {% if loop.first %}<a class="btn btn-secondary" href="/contacts/requests?channel_id={{ directory.channel_id or 0 }}&amp;return_to={{ current_list_url|urlencode }}"><span>好友申请</span>{% if pending_friend_requests|default(0) > 0 %}<span class="btn-count-badge" aria-label="待处理 {{ pending_friend_requests }} 条">{{ pending_friend_requests }}</span>{% endif %}</a>{% endif %}
@@ -29,8 +29,8 @@
     </label>
     {% endif %}
     <div class="compact-filter-actions">
-      <button class="btn btn-icon" type="submit" title="搜索" aria-label="搜索"><span class="i i-search" aria-hidden="true"></span></button>
-      {% if directory.keyword or directory.channel_id %}<a class="btn btn-secondary btn-icon" href="/contacts" title="清除" aria-label="清除"><span class="i i-x" aria-hidden="true"></span></a>{% endif %}
+      <button class="btn btn-secondary btn-icon" type="submit" title="搜索" aria-label="搜索"><span class="i i-search" aria-hidden="true"></span></button>
+      {% if directory.keyword or directory.channel_id %}<a class="btn btn-ghost btn-icon" href="/contacts" title="清除" aria-label="清除"><span class="i i-x" aria-hidden="true"></span></a>{% endif %}
     </div>
   </form>
 

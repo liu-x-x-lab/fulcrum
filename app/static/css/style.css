@@ -1,6 +1,6 @@
 /* 字体与 Glisse Liquid Glass 令牌/光学原语统一前置引入，保证全站深浅双模与排版基线一致。 */
 @import url("./fonts.css");
-@import url("./glisse.css?v=20261227j");
+@import url("./glisse.css?v=20270102a");
 
 :root {
   /* 字号、版心与 4px 基准留白节奏令牌（色彩、玻璃材质与阴影由 glisse.css 统一维护深浅双模）。 */
@@ -482,6 +482,13 @@ code {
   min-width: 0;
 }
 
+.page-header-title-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
 .eyebrow,
 .section-kicker,
 .marketing-hero-eyebrow {
@@ -547,6 +554,25 @@ code {
 .page-header-actions,
 .hero-action-cluster {
   justify-content: flex-end;
+}
+
+/* 页头操作统一收敛至 T1/T2 工具栏档位，确保标题始终压过按钮。 */
+.page-header-actions .btn {
+  min-height: var(--ctl-h-md, 34px);
+  padding: 0 14px;
+  font-size: var(--text-sm);
+}
+
+.page-header-actions .btn-secondary {
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+
+.page-header-actions .btn.btn-icon.btn-secondary {
+  --btn-icon-size: 32px;
+  padding: 0;
+  font-size: 14.5px;
 }
 
 /* 模块内分段导航：遵循 Glisse SegmentedControl 胶囊轨道 + 滑动液态药丸指示器。 */
@@ -760,16 +786,16 @@ code {
   justify-content: center;
   flex-shrink: 0;
   gap: 6px;
-  min-height: 40px;
-  padding: 0 18px;
+  min-height: var(--ctl-h-lg, 38px);
+  padding: 0 16px;
   color: #ffffff;
   background: var(--lg-fill);
   border: 1px solid color-mix(in srgb, #ffffff 18%, transparent);
   border-radius: 999px;
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.28),
-    0 2px 6px color-mix(in srgb, var(--lg-fill) 28%, transparent),
-    0 8px 20px -6px color-mix(in srgb, var(--lg-fill) 36%, transparent);
+    inset 0 1px 0 rgb(255 255 255 / 0.25),
+    0 2px 6px color-mix(in srgb, var(--lg-fill) 24%, transparent),
+    0 6px 16px -6px color-mix(in srgb, var(--lg-fill) 32%, transparent);
   cursor: pointer;
   font-size: var(--text-body);
   font-weight: 560;
@@ -797,8 +823,7 @@ code {
   outline-offset: 2px;
 }
 
-.btn-secondary,
-.btn-ghost {
+.btn-secondary {
   color: var(--text);
   background: var(--lg-field-glass);
   border-color: var(--border);
@@ -807,8 +832,7 @@ code {
     0 1px 3px var(--lg-drop);
 }
 
-.btn-secondary:hover,
-.btn-ghost:hover {
+.btn-secondary:hover {
   color: var(--text);
   background: var(--lg-field-glass-active);
   border-color: var(--border-strong);
@@ -818,10 +842,49 @@ code {
 }
 
 .btn-secondary:active,
-.btn-secondary[data-pressed],
+.btn-secondary[data-pressed] {
+  background: var(--lg-within-active);
+}
+
+/* 幽灵按钮默认透明无框无影，仅在悬停/聚焦时显露低对比柔底，与 .btn-secondary 清晰分层。 */
+.btn-ghost {
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.btn-ghost:hover {
+  color: var(--text);
+  background: var(--lg-within);
+  border-color: transparent;
+  box-shadow: none;
+}
+
 .btn-ghost:active,
 .btn-ghost[data-pressed] {
+  color: var(--text);
   background: var(--lg-within-active);
+}
+
+.btn-ghost.is-subtle-fill {
+  background: var(--lg-within);
+}
+
+.btn-ghost.is-subtle-fill:hover,
+.btn-ghost.is-subtle-fill:focus-visible {
+  color: var(--primary-strong);
+  background: var(--primary-soft);
+}
+
+.compact-card-actions .btn-ghost.btn-icon:hover,
+.compact-card-actions .btn-ghost.btn-icon:focus-visible,
+.plugin-card-actions .btn-ghost.btn-icon:hover,
+.plugin-card-actions .btn-ghost.btn-icon:focus-visible,
+.row-controls .btn-ghost.btn-icon:hover,
+.row-controls .btn-ghost.btn-icon:focus-visible {
+  color: var(--primary-strong);
+  background: var(--primary-soft);
 }
 
 .btn-danger {
@@ -873,10 +936,18 @@ code {
 }
 
 .btn-small {
-  min-height: 32px;
+  min-height: var(--ctl-h-sm, 30px);
   padding: 0 12px;
   gap: 5px;
   font-size: var(--text-sm);
+  border-radius: 999px;
+}
+
+.btn-xs {
+  min-height: var(--ctl-h-xs, 26px);
+  padding: 0 9px;
+  gap: 4px;
+  font-size: 12px;
   border-radius: 999px;
 }
 
@@ -1592,6 +1663,30 @@ code {
 .table-tight th,
 .table-tight td {
   padding: 10px 8px;
+}
+
+/* 全站表格行内按钮高度兜底，避免漏加紧凑档位的按钮压过数据行。 */
+.table td .btn {
+  min-height: var(--ctl-h-sm, 30px);
+  padding: 0 11px;
+  font-size: var(--text-sm);
+}
+
+.table td .btn.btn-xs {
+  min-height: var(--ctl-h-xs, 26px);
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.table td .btn.btn-icon {
+  --btn-icon-size: 28px;
+  padding: 0;
+  font-size: 14px;
+}
+
+.table td .btn.btn-icon.btn-xs {
+  --btn-icon-size: var(--ctl-h-xs, 26px);
+  font-size: 13.5px;
 }
 
 /* 群资料在既有工作表面内分组，长公告保留段落并自然换行，不叠加卡片或固定正文高度。 */
@@ -3926,14 +4021,15 @@ img.ai-provider-symbol {
 }
 
 .compact-filter-actions .btn {
-  min-height: 36px;
-  padding: 0 14px;
+  min-height: 32px;
+  padding: 0 12px;
   font-size: var(--text-sm);
 }
 
 .compact-filter-actions .btn.btn-icon {
-  --btn-icon-size: 36px;
+  --btn-icon-size: 32px;
   padding: 0;
+  font-size: 14.5px;
 }
 
 .form-actions,
@@ -7156,9 +7252,9 @@ img.ai-provider-symbol {
 
 /* 触控下扩大命中区，桌面仍使用 36px 筛选与紧凑列表，不以缩小文字换取密度。 */
 @media (pointer: coarse), (max-width: 820px) {
-  .btn,
+  .btn:not(.btn-xs),
   .btn-small,
-  .compact-filter-actions .btn,
+  .compact-filter-actions .btn:not(.btn-icon),
   .compact-filter-summary,
   .section-tab,
   .analytics-range-option,
@@ -7167,6 +7263,47 @@ img.ai-provider-symbol {
   .app-nav-trigger,
   .dashboard-chart-detail summary {
     min-height: 44px;
+  }
+
+  .btn.btn-xs {
+    min-height: 28px;
+  }
+
+  .table td .btn.btn-icon.btn-xs {
+    --btn-icon-size: 28px;
+  }
+
+  .btn.btn-xs::before {
+    content: "";
+    position: absolute;
+    inset: -8px;
+    border-radius: 999px;
+  }
+
+  .btn.btn-icon.btn-xs::before {
+    border-radius: 50%;
+  }
+
+  .table td .btn:not(.btn-xs) {
+    min-height: 34px;
+  }
+
+  .table td .btn:not(.btn-xs)::before {
+    content: "";
+    position: absolute;
+    inset: -5px 0;
+    border-radius: 999px;
+  }
+
+  .page-header-actions .btn-secondary:not(.btn-icon) {
+    min-height: 36px;
+  }
+
+  .page-header-actions .btn-secondary:not(.btn-icon)::before {
+    content: "";
+    position: absolute;
+    inset: -4px 0;
+    border-radius: 999px;
   }
 
   .form-grid input:where(:not([type="checkbox"]):not([type="radio"])),
@@ -10901,12 +11038,23 @@ html.has-lightbox {
   justify-content: center;
 }
 
+.row-controls .btn-xs {
+  box-sizing: border-box;
+  height: var(--ctl-h-xs, 26px);
+  min-height: var(--ctl-h-xs, 26px);
+}
+
 @media (pointer: coarse), (max-width: 820px) {
   .row-controls .btn-small:not(.btn-icon) {
     height: auto;
-    min-height: 40px;
+    min-height: 34px;
     padding-top: 6px;
     padding-bottom: 6px;
+  }
+
+  .row-controls .btn-xs {
+    height: 28px;
+    min-height: 28px;
   }
 }
 
@@ -11236,12 +11384,12 @@ html.has-lightbox {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
-  padding: 12px 10px 9px;
+  padding: 15px 11px 10px;
   background: linear-gradient(180deg, var(--surface) 0%, var(--surface-soft) 100%);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: 18px;
   box-shadow: var(--shadow-card);
   transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
 }
@@ -11255,22 +11403,22 @@ html.has-lightbox {
 .contact-card-avatar-row {
   display: flex;
   justify-content: center;
-  margin-bottom: 2px;
+  margin-bottom: 4px;
 }
 
 .contact-card-avatar {
   display: grid;
   place-items: center;
-  width: 60px;
-  height: 60px;
+  width: 64px;
+  height: 64px;
   overflow: hidden;
-  border-radius: 16px;
+  border-radius: 18px;
   background: linear-gradient(135deg, var(--primary-soft) 0%, color-mix(in srgb, var(--primary) 20%, var(--surface-muted)) 100%);
   color: var(--primary-strong);
-  font-size: 22px;
-  font-weight: 650;
+  font-size: 24px;
+  font-weight: 680;
   border: 2px solid var(--surface);
-  box-shadow: 0 3px 10px rgba(72, 82, 140, 0.14);
+  box-shadow: 0 5px 14px -3px rgba(72, 82, 140, 0.2);
 }
 
 .contact-card-avatar img {
@@ -11282,8 +11430,8 @@ html.has-lightbox {
 .contact-card-nickname {
   margin: 0;
   color: var(--text);
-  font-size: 14px;
-  font-weight: 650;
+  font-size: 15px;
+  font-weight: 660;
   line-height: 1.3;
   text-align: center;
   overflow: hidden;
@@ -11345,12 +11493,12 @@ html.has-lightbox {
   gap: 10px;
   margin-top: 2px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
 
 .contact-card-metrics strong {
-  color: var(--text);
+  color: var(--text-soft);
   font-weight: 600;
 }
 
@@ -11369,7 +11517,7 @@ html.has-lightbox {
   flex: 1 1 auto;
   min-width: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 11.5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -11434,18 +11582,19 @@ html.has-lightbox {
 
 .points-card-metrics {
   align-items: baseline;
-  margin-top: 3px;
-  font-size: 12px;
+  margin-top: 4px;
+  font-size: 11.5px;
 }
 
 .points-card-metrics strong {
-  font-size: 16px;
-  font-weight: 700;
+  font-size: 20px;
+  font-weight: 720;
+  letter-spacing: -0.02em;
   color: var(--muted);
 }
 
 .points-card-metrics strong.is-positive {
-  color: var(--primary-strong);
+  color: var(--primary);
 }
 
 .points-card-handle-foot {
@@ -11548,7 +11697,7 @@ html.has-lightbox {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   margin-left: auto;
 }
 
@@ -11614,15 +11763,15 @@ html.has-lightbox {
 
 .plugin-card-icon {
   display: grid;
-  flex: 0 0 34px;
+  flex: 0 0 36px;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   color: var(--primary-strong);
   background: var(--primary-soft);
   border-radius: 10px;
   font-size: 15px;
-  font-weight: 650;
+  font-weight: 680;
 }
 
 .plugin-card:nth-child(3n + 2) .plugin-card-icon,
@@ -11644,8 +11793,8 @@ html.has-lightbox {
 
 .plugin-card-copy h3 {
   margin: 0;
-  font-size: 14px;
-  font-weight: 650;
+  font-size: 14.5px;
+  font-weight: 660;
   line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
@@ -12624,8 +12773,18 @@ textarea.tr-input {
 
 .plugin-filter-search input {
   width: 100%;
-  min-height: 40px;
+  min-height: var(--ctl-h-md, 34px);
   padding-left: 36px;
+}
+
+.plugin-filter > select,
+.plugin-filter > .ui-select .ui-select-trigger {
+  min-height: var(--ctl-h-md, 34px);
+}
+
+.plugin-filter > .btn.btn-icon {
+  --btn-icon-size: 32px;
+  font-size: 14.5px;
 }
 
 .plugin-filter-count {
@@ -16276,24 +16435,24 @@ a.dashboard-ranking-row.dash-rank-link:hover {
   outline-offset: 1px;
 }
 
-/* 2. 好友备注单行轻触发与异步弹窗 */
+/* 2. 好友备注单行轻触发与异步弹窗：默认无框无虚线，悬停显露编辑图标与柔底 */
 .remark-trigger {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   max-width: 100%;
-  min-height: 24px;
-  padding: 2px 9px;
+  min-height: 22px;
+  padding: 1px 7px;
   border: 1px solid transparent;
   border-radius: 999px;
-  background: var(--surface-muted);
+  background: transparent;
   color: var(--text-soft);
-  font-size: 11.5px;
-  font-weight: 500;
-  line-height: 1.3;
+  font-size: 12px;
+  font-weight: 480;
+  line-height: 1.35;
   cursor: pointer;
-  transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out), border-color 150ms var(--ease-out);
+  transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out), opacity 150ms var(--ease-out);
 }
 
 .remark-trigger-text {
@@ -16306,20 +16465,32 @@ a.dashboard-ranking-row.dash-rank-link:hover {
 .remark-trigger .i-edit {
   flex: none;
   font-size: 11px;
-  opacity: 0.72;
+  opacity: 0;
+  transition: opacity 140ms var(--ease-out);
+}
+
+.contact-card:hover .remark-trigger .i-edit,
+.remark-trigger:hover .i-edit,
+.remark-trigger:focus-visible .i-edit {
+  opacity: 0.78;
 }
 
 .remark-trigger.is-empty {
   background: transparent;
-  border: 1px dashed var(--border);
+  border: 1px solid transparent;
   color: var(--muted);
+  opacity: 0.62;
+}
+
+.contact-card:hover .remark-trigger.is-empty,
+.remark-trigger.is-empty:focus-visible {
+  opacity: 1;
 }
 
 .remark-trigger:hover {
-  background: var(--primary-soft);
-  color: var(--primary-strong);
-  border-style: solid;
-  border-color: color-mix(in srgb, var(--primary) 28%, transparent);
+  background: var(--lg-within);
+  color: var(--text);
+  border-color: transparent;
 }
 
 .remark-trigger:focus-visible {
@@ -16593,9 +16764,17 @@ a.dashboard-ranking-row.dash-rank-link:hover {
   }
 
   .remark-trigger {
-    min-height: 32px;
-    padding: 4px 10px;
+    min-height: 28px;
+    padding: 3px 8px;
     font-size: 12px;
+  }
+
+  .remark-trigger .i-edit {
+    opacity: 0.62;
+  }
+
+  .remark-trigger.is-empty {
+    opacity: 0.85;
   }
 
   .pa-quick-chip {

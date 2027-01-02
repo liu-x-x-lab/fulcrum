@@ -1,9 +1,9 @@
 {% extends 'base.html' %}
 {% from '_identity.html' import identity %}
 {# 群管理:所有账号的群合在一起。一行一个群,点整行进入群页面,启用/停用直接在行内完成。 #}
+{% block page_meta %}<span class="page-meta">共 <strong>{{ directory.summary.total }}</strong> 个群<span class="meta-sep">·</span>已启用 <strong>{{ directory.summary.enabled }}</strong>{% if directory.summary.pending %}<span class="meta-sep">·</span>待启用 <strong>{{ directory.summary.pending }}</strong>{% endif %}</span>{% endblock %}
 {% block hero_actions %}
 <div class="chip-row">
-  <span class="page-meta">共 <strong>{{ directory.summary.total }}</strong> 个群<span class="meta-sep">·</span>已启用 <strong>{{ directory.summary.enabled }}</strong>{% if directory.summary.pending %}<span class="meta-sep">·</span>待启用 <strong>{{ directory.summary.pending }}</strong>{% endif %}</span>
   {% include '_directory_sync.html' %}
 </div>
 {% endblock %}
@@ -31,8 +31,8 @@
       </select>
     </label>
     <div class="compact-filter-actions">
-      <button class="btn btn-icon" type="submit" title="搜索" aria-label="搜索"><span class="i i-search" aria-hidden="true"></span></button>
-      {% if directory.keyword or directory.channel_id or directory.status %}<a class="btn btn-secondary btn-icon" href="/chatrooms" title="清除" aria-label="清除"><span class="i i-x" aria-hidden="true"></span></a>{% endif %}
+      <button class="btn btn-secondary btn-icon" type="submit" title="搜索" aria-label="搜索"><span class="i i-search" aria-hidden="true"></span></button>
+      {% if directory.keyword or directory.channel_id or directory.status %}<a class="btn btn-ghost btn-icon" href="/chatrooms" title="清除" aria-label="清除"><span class="i i-x" aria-hidden="true"></span></a>{% endif %}
     </div>
   </form>
 
@@ -58,12 +58,12 @@
           {% endif %}
           {% if not item.is_left %}
           {# 启用开关:点击即保存(开 = 正常运行,关 = 只采集消息);三档运行模式进入群页面设置。 #}
-          <span class="ui-switch" title="启用后机器人才会在这个群里工作">
+          <span class="ui-switch ui-switch-small" title="启用后机器人才会在这个群里工作">
             <input type="checkbox" role="switch" aria-label="启用 {{ item.name }}" data-autosave-url="/channels/{{ item.channel_id }}/chatrooms/{{ item.id }}/management" data-autosave-key="management_status" data-autosave-on="enabled" data-autosave-off="disabled" data-autosave-form="{}"{% if item.is_active %} checked{% endif %} />
             <span class="ui-switch-track"></span>
           </span>
           {% endif %}
-          <a class="btn btn-small btn-secondary" href="/channels/{{ item.channel_id }}/chatrooms/{{ item.id }}?return_to={{ current_list_url|urlencode }}"><span class="i i-settings" aria-hidden="true"></span><span>设置</span></a>
+          <a class="btn btn-ghost btn-xs btn-icon" href="/channels/{{ item.channel_id }}/chatrooms/{{ item.id }}?return_to={{ current_list_url|urlencode }}" title="设置 {{ item.name }}" aria-label="设置 {{ item.name }}"><span class="i i-settings" aria-hidden="true"></span></a>
           </div>
         </td>
       </tr>
