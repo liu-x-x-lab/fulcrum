@@ -397,3 +397,29 @@ def test_revokemsg_system_message_keeps_recall_details() -> None:
     assert normalized["details"]["recall"]["message_ids"] == []
     assert "original_text" not in normalized["details"]["recall"]
     assert normalized["details"]["skip_plugin_dispatch"] is True
+
+
+def test_emoji_message_keeps_media_ids_for_on_demand_fetch() -> None:
+    """入站表情包保留定位 ID 到 details.media，供按需下载使用。"""
+
+    item = {
+        "id": "event-emoji",
+        "kind": "incoming",
+        "fromUser": "123@chatroom",
+        "toUser": "wxid_self",
+        "realChatUser": "wxid_member",
+        "content": '<msg><emoji md5="abc123" cdnurl="https://emoji.qpic.cn/test" /></msg>',
+        "messageType": 47,
+        "localMessageID": 2088,
+        "serverMessageID": 9007199254740993,
+    }
+
+    normalized = WechatGugatoolAdapter().normalize_inbound_payload(_channel(), item)
+
+    assert normalized["message"]["message_type"] == "emoji"
+    assert normalized["details"]["media"] == {
+        "to_wxid": "123@chatroom",
+        "local_message_id": 2088,
+        "server_message_id": 9007199254740993,
+        "message_type": 47,
+    }

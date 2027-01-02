@@ -416,6 +416,30 @@ def test_parse_quote_payload_keeps_quoted_image_cdn_fields() -> None:
     assert payload["image_info"] == {"aeskey": "k", "file_no": "https://cdn.test/a.jpg", "url": "https://cdn.test/a.jpg", "md5": "m"}
 
 
+def test_parse_quote_payload_keeps_quoted_emoji_external_id() -> None:
+    """引用表情包(ref_type=47)时统一保留 svrid 字符串精度，iPad 适配器保持一致。"""
+
+    from app.services.channel_adapters.wechat_ipad import WechatIpadAdapter
+
+    xml = (
+        '<msg><appmsg><title>看看</title><type>57</type><refermsg>'
+        '<type>47</type><displayname>一</displayname>'
+        '<svrid>18446744073709551610</svrid>'
+        '<content>&lt;msg&gt;&lt;emoji md5="d3a2" cdnurl="https://emoji.qpic.cn/test" /&gt;&lt;/msg&gt;</content>'
+        '</refermsg></appmsg></msg>'
+    )
+    payload = mv.parse_quote_payload(xml)
+    assert payload is not None
+    assert payload["ref_type"] == 47
+    assert payload["ref_external_id"] == "18446744073709551610"
+    assert "cdnurl=" in payload["ref_content"]
+
+    ipad_payload = WechatIpadAdapter()._parse_quote_payload(xml)
+    assert ipad_payload is not None
+    assert ipad_payload["ref_type"] == 47
+    assert ipad_payload["ref_external_id"] == "18446744073709551610"
+
+
 def test_inbound_quote_snapshot_renders_as_quote_card(conversation_page) -> None:
     """入站引用消息按消息快照还原卡片:正文是回复,引用块显示原发送人和原文。"""
 

@@ -790,7 +790,7 @@ class WechatIpadAdapter(BaseChannelAdapter):
             "ref_content": ref_content,
         }
         external_id = (refer.findtext("svrid") or "").strip()
-        if ref_type in {3, 43} and external_id and external_id != "0":
+        if ref_type in {3, 43, 47} and external_id and external_id != "0":
             payload["ref_external_id"] = external_id
         image_info = self._extract_image_info(ref_content)
         if image_info:

@@ -141,6 +141,21 @@ def test_a_redirect_to_an_internal_address_is_blocked_on_that_hop(monkeypatch) -
         server.shutdown()
 
 
+def test_read_public_file_supports_custom_timeout_seconds(monkeypatch) -> None:
+    captured_timeouts: list[float] = []
+    sock = Mock()
+    sock.settimeout.side_effect = lambda value: captured_timeouts.append(float(value))
+    sock.makefile.return_value = BytesIO(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc")
+    tls = Mock()
+    tls.wrap_socket.return_value = sock
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, **_: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))])
+    monkeypatch.setattr(socket, "socket", Mock(return_value=sock))
+    monkeypatch.setattr(safe_fetch.ssl, "create_default_context", lambda: tls)
+
+    assert safe_fetch.read_public_file("https://cdn.test/emoji.gif", 10, timeout_seconds=8.0) == b"abc"
+    assert captured_timeouts and all(0 < value <= 8.0 for value in captured_timeouts)
+
+
 def test_the_gugatool_adapter_refuses_internal_media_urls() -> None:
     from app.services.channel_adapters.wechat_gugatool import WechatGugatoolAdapter
 

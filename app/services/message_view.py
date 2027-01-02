@@ -199,7 +199,7 @@ def parse_quote_payload(content: object) -> dict[str, Any] | None:
         "ref_content": refer_text,
         "ref_name": _text(refer.findtext("displayname", "")),
     }
-    if payload["ref_type"] in {3, 43}:
+    if payload["ref_type"] in {3, 43, 47}:
         # 微信上报的是外部消息编号，不是本地消息主键；原样保留精度。
         external_id = (refer.findtext("svrid") or "").strip()
         if external_id and external_id != "0":

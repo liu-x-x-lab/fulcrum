@@ -73,9 +73,9 @@ def _public_target(url: str):
     return parsed, infos
 
 
-def read_public_file(url: str, limit: int) -> bytes:
+def read_public_file(url: str, limit: int, *, timeout_seconds: float = 20.0) -> bytes:
     """单群/私聊附件下载：连接已检查的地址，TLS 仍校验原域名，每跳重新解析。"""
-    return _read_resource(url, limit).data
+    return _read_resource(url, limit, timeout_seconds=timeout_seconds).data
 
 
 @dataclass(frozen=True)
@@ -91,15 +91,14 @@ def read_public_html(url: str, limit: int = 2 * 1024 * 1024) -> PublicResource:
     return _read_resource(url, limit, html_only=True)
 
 
-def _read_resource(url: str, limit: int, *, html_only: bool = False) -> PublicResource:
-    deadline = time.monotonic() + 12 if html_only else None
+def _read_resource(url: str, limit: int, *, html_only: bool = False, timeout_seconds: float = 20.0) -> PublicResource:
+    effective_timeout = max(0.1, float(timeout_seconds))
+    deadline = time.monotonic() + (min(12.0, effective_timeout) if html_only else effective_timeout)
 
     def timeout() -> float:
-        if deadline is None:
-            return 20
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise TimeoutError("网页读取超时")
+            raise TimeoutError("网页读取超时" if html_only else "文件读取超时")
         return remaining
 
     for _ in range(MAX_REDIRECTS + 1):

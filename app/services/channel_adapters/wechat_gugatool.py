@@ -619,8 +619,9 @@ class WechatGugatoolAdapter(BaseChannelAdapter):
             # 本账号自己发出的消息(手机上亲自发的、机器人回复后回流的都算):AI 不把它当用户输入,
             # 否则私聊里 AI 会对着自己的回复继续回复(与微桥渠道同样的自问自答循环)。
             details["from_self"] = True
-        if message_type in {"image", "voice", "video"}:
+        if message_type in {"image", "voice", "video", "emoji"}:
             # 入站媒体下载任务只依赖这三个 ID 定位手机端的消息缓存。
+            # 保留 emoji 元数据仅供按需下载使用，不开启全群自动下载。
             details["media"] = {
                 "to_wxid": conversation_id,
                 "local_message_id": local_message_id or None,
